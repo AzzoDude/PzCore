@@ -1,56 +1,50 @@
 package com.pzcore.agent;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
 import java.lang.reflect.AccessFlag;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.jar.Attributes;
+import java.util.function.Supplier;
 import java.util.jar.JarFile;
 
 final class ModLoader {
-    static final int FORMAT = 1;
-    static final String FORMAT_KEY = "PzCore-Mod-Format";
-    static final String TARGET_KEY = "PzCore-Patch-Target";
-    static final String METHOD_KEY = "PzCore-Patch-Method";
-    static final String DESCRIPTOR_KEY = "PzCore-Patch-Descriptor";
-    static final String ENTER_KEY = "PzCore-Patch-Enter";
-    static final String EXIT_KEY = "PzCore-Patch-Exit";
-
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final int MAX_CLASS_BYTES = 1 << 20;
 
     private ModLoader() {}
 
     static LoadedMods load(Path path) {
-        return load(path, HookTargets.ALLOWED);
+        return load(path, GameApiIndex::load);
     }
 
-    static LoadedMods load(Path path, Set<String> allowedTargets) {
+    static LoadedMods load(Path path, Supplier<GameApiIndex> indexSupplier) {
         if (path == null) {
             return LoadedMods.EMPTY;
         }
         var hooks = new HashMap<String, List<MethodHook>>();
         var jars = new ArrayList<Path>();
+        var index = new LazyIndex(indexSupplier);
         try {
             if (Files.isDirectory(path)) {
                 try (var stream = Files.list(path)) {
                     stream.filter(file -> file.getFileName().toString().endsWith(".jar"))
                             .sorted()
                             .forEach(jar -> {
-                                if (loadJar(jar, hooks, allowedTargets)) {
+                                if (loadJar(jar, hooks, index)) {
                                     jars.add(jar);
                                 }
                             });
                 }
-            } else if (Files.isRegularFile(path) && loadJar(path, hooks, allowedTargets)) {
+            } else if (Files.isRegularFile(path) && loadJar(path, hooks, index)) {
                 jars.add(path);
             }
         } catch (IOException e) {
@@ -60,123 +54,260 @@ final class ModLoader {
         return new LoadedMods(registry, List.copyOf(jars));
     }
 
-    private static boolean loadJar(Path jar, Map<String, List<MethodHook>> hooks, Set<String> allowedTargets) {
+    private static boolean loadJar(Path jar, Map<String, List<MethodHook>> hooks, LazyIndex index) {
         var loaded = new int[1];
         try (var file = new JarFile(jar.toFile())) {
-            var manifest = file.getManifest();
-            if (manifest == null || !isFormat(manifest.getMainAttributes().getValue(FORMAT_KEY))) {
-                return false;
+            var entries = file.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                var name = entry.getName();
+                if (!name.endsWith(".class") || name.equals("module-info.class") || name.startsWith("META-INF/")) {
+                    continue;
+                }
+                if (entry.getSize() > MAX_CLASS_BYTES) {
+                    continue;
+                }
+                byte[] bytes;
+                try (var in = file.getInputStream(entry)) {
+                    bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
+                }
+                if (bytes.length > MAX_CLASS_BYTES || !mightDeclareHook(bytes)) {
+                    continue;
+                }
+                loadClass(jar, name, bytes, hooks, index, loaded);
             }
-            manifest.getEntries()
-                    .forEach((name, section) -> loadSection(file, jar, name, section, hooks, allowedTargets, loaded));
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             PzCoreAgent.log(
                     "mod " + jar.getFileName() + " failed: " + e.getClass().getName());
         }
         return loaded[0] > 0;
     }
 
-    private static void loadSection(
-            JarFile file,
+    private static void loadClass(
             Path jar,
-            String name,
-            Attributes section,
+            String entryName,
+            byte[] bytes,
             Map<String, List<MethodHook>> hooks,
-            Set<String> allowedTargets,
+            LazyIndex index,
             int[] loaded) {
+        ClassModel model;
         try {
-            var target = section.getValue(TARGET_KEY);
-            var method = section.getValue(METHOD_KEY);
-            var descriptor = section.getValue(DESCRIPTOR_KEY);
-            var enter = optional(section.getValue(ENTER_KEY));
-            var exit = optional(section.getValue(EXIT_KEY));
-
-            if (target == null || !target.startsWith("zombie/")) {
-                skip(jar, name, "target must be a zombie/ class");
-                return;
-            }
-            if (method == null || method.isBlank()) {
-                skip(jar, name, "missing method");
-                return;
-            }
-            if (descriptor == null || !descriptor.startsWith("(") || !descriptor.endsWith(")V")) {
-                skip(jar, name, "descriptor must return void");
-                return;
-            }
-            if (enter.isEmpty() && exit.isEmpty()) {
-                skip(jar, name, "missing enter or exit");
-                return;
-            }
-            if (!allowedTargets.contains(HookTargets.key(target, method, descriptor))) {
-                skip(jar, name, "target not allowed");
-                return;
-            }
-            if (!name.endsWith(".class")) {
-                skip(jar, name, "not a class entry");
-                return;
-            }
-
-            var entry = file.getJarEntry(name);
-            if (entry == null) {
-                skip(jar, name, "class not in jar");
-                return;
-            }
-
-            byte[] bytes;
-            try (var in = file.getInputStream(entry)) {
-                bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
-            }
-            if (bytes.length > MAX_CLASS_BYTES) {
-                skip(jar, name, "class too large");
-                return;
-            }
-
-            var model = CLASS_FILE.parse(bytes);
-            var hookDescriptor = hookDescriptor(target, descriptor);
-            if (enter.isPresent() && !hasHook(model, enter.get(), hookDescriptor)) {
-                skip(jar, name, "enter method does not match " + hookDescriptor);
-                return;
-            }
-            if (exit.isPresent() && !hasHook(model, exit.get(), hookDescriptor)) {
-                skip(jar, name, "exit method does not match " + hookDescriptor);
-                return;
-            }
-
-            var hook = new MethodHook(
-                    name.substring(0, name.length() - ".class".length()), method, descriptor, enter, exit);
-            hooks.computeIfAbsent(target, key -> new ArrayList<>()).add(hook);
-            loaded[0]++;
+            model = CLASS_FILE.parse(bytes);
         } catch (Throwable t) {
-            skip(jar, name, t.getClass().getName());
+            skip(jar, entryName, t.getClass().getName());
+            return;
+        }
+        var hookClass = entryName.substring(0, entryName.length() - ".class".length());
+        var publicClass = model.flags().has(AccessFlag.PUBLIC);
+        for (var method : model.methods()) {
+            var name = method.methodName().stringValue();
+            var hookName = parseHookName(name);
+            if (hookName == null) {
+                continue;
+            }
+            if (!publicClass) {
+                skip(jar, entryName, "hook class must be public");
+                continue;
+            }
+            if (!isHookMethod(method)) {
+                skip(jar, entryName, name + " must be public static void");
+                continue;
+            }
+            var resolved = resolve(hookClass, method, hookName, index);
+            if (resolved == null) {
+                continue;
+            }
+            hooks.computeIfAbsent(resolved.targetClass(), key -> new ArrayList<>())
+                    .add(resolved.hook());
+            loaded[0]++;
         }
     }
 
-    static String hookDescriptor(String target, String descriptor) {
-        var parameters = descriptor.substring(1, descriptor.indexOf(')'));
-        return "(L" + target + ";" + parameters + ")V";
+    private static ResolvedHook resolve(String hookClass, MethodModel method, HookName hookName, LazyIndex index) {
+        var hookMethod = method.methodName().stringValue();
+        var hookDescriptor = method.methodType().stringValue();
+        var targetMethods = targetMethods(hookName);
+        var firstParameter = Descriptors.firstParameterType(hookDescriptor);
+        if (firstParameter != null && firstParameter.startsWith("Lzombie/") && firstParameter.endsWith(";")) {
+            return resolveInstance(
+                    hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), firstParameter);
+        }
+        return resolveStatic(hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), index);
     }
 
-    private static boolean hasHook(ClassModel model, String name, String descriptor) {
+    private static ResolvedHook resolveInstance(
+            String hookClass,
+            String hookMethod,
+            String hookDescriptor,
+            List<String> targetMethods,
+            MethodHook.Phase phase,
+            String firstParameter) {
+        var targetClass = firstParameter.substring(1, firstParameter.length() - 1);
+        if (!HookTargets.isAllowed(targetClass)) {
+            PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: target must be a zombie/ class");
+            return null;
+        }
+        var targetParams = Descriptors.paramsAfterFirst(hookDescriptor);
+        var model = loadClassModel(targetClass);
+        if (model == null) {
+            return new ResolvedHook(
+                    targetClass,
+                    new MethodHook(
+                            hookClass, hookMethod, hookDescriptor, targetMethods, targetParams, "", false, phase));
+        }
+        var match = findMethod(model, targetMethods, targetParams, false);
+        if (match == null) {
+            PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: no instance method " + targetMethods
+                    + targetParams + " on " + targetClass);
+            return null;
+        }
+        return new ResolvedHook(
+                targetClass,
+                new MethodHook(
+                        hookClass,
+                        hookMethod,
+                        hookDescriptor,
+                        List.of(match.methodName().stringValue()),
+                        targetParams,
+                        match.methodType().stringValue(),
+                        false,
+                        phase));
+    }
+
+    private static ResolvedHook resolveStatic(
+            String hookClass,
+            String hookMethod,
+            String hookDescriptor,
+            List<String> targetMethods,
+            MethodHook.Phase phase,
+            LazyIndex index) {
+        var params = Descriptors.paramsOf(hookDescriptor);
+        var matches = index.get().find(targetMethods, params).stream()
+                .filter(GameApiIndex.TargetMethod::isStatic)
+                .toList();
+        if (matches.size() != 1) {
+            PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: expected one static target for "
+                    + targetMethods + params + " but found " + matches.size());
+            return null;
+        }
+        var target = matches.get(0);
+        if (!HookTargets.isAllowed(target.className())) {
+            PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: target must be a zombie/ class");
+            return null;
+        }
+        return new ResolvedHook(
+                target.className(),
+                new MethodHook(
+                        hookClass,
+                        hookMethod,
+                        hookDescriptor,
+                        List.of(target.methodName()),
+                        target.params(),
+                        target.descriptor(),
+                        true,
+                        phase));
+    }
+
+    private static List<String> targetMethods(HookName hookName) {
+        var remainder = hookName.remainder();
+        if (remainder.isEmpty()) {
+            return List.of(hookName.phase() == MethodHook.Phase.ENTER ? "enter" : "exit");
+        }
+        var decapitalized = Character.toLowerCase(remainder.charAt(0)) + remainder.substring(1);
+        return decapitalized.equals(remainder) ? List.of(remainder) : List.of(decapitalized, remainder);
+    }
+
+    private static MethodModel findMethod(ClassModel model, List<String> methodNames, String params, boolean isStatic) {
         for (var method : model.methods()) {
-            if (method.methodName().stringValue().equals(name)
-                    && method.methodType().stringValue().equals(descriptor)
-                    && method.flags().has(AccessFlag.STATIC)) {
+            if (!methodNames.contains(method.methodName().stringValue())) {
+                continue;
+            }
+            if (!Descriptors.paramsOf(method.methodType().stringValue()).equals(params)) {
+                continue;
+            }
+            if (method.flags().has(AccessFlag.STATIC) != isStatic) {
+                continue;
+            }
+            return method;
+        }
+        return null;
+    }
+
+    private static ClassModel loadClassModel(String internalName) {
+        try (InputStream in = ClassLoader.getSystemResourceAsStream(internalName + ".class")) {
+            if (in == null) {
+                return null;
+            }
+            var bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
+            if (bytes.length > MAX_CLASS_BYTES) {
+                return null;
+            }
+            return CLASS_FILE.parse(bytes);
+        } catch (Throwable _) {
+            return null;
+        }
+    }
+
+    private static boolean mightDeclareHook(byte[] bytes) {
+        return contains(bytes, "onEnter") || contains(bytes, "onExit");
+    }
+
+    private static boolean contains(byte[] bytes, String text) {
+        var needle = text.getBytes(StandardCharsets.UTF_8);
+        for (var i = 0; i <= bytes.length - needle.length; i++) {
+            var match = true;
+            for (var j = 0; j < needle.length; j++) {
+                if (bytes[i + j] != needle[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isFormat(String value) {
-        return value != null && value.trim().equals(Integer.toString(FORMAT));
+    private static HookName parseHookName(String name) {
+        if (name.startsWith("onEnter")) {
+            return new HookName(MethodHook.Phase.ENTER, name.substring("onEnter".length()));
+        }
+        if (name.startsWith("onExit")) {
+            return new HookName(MethodHook.Phase.EXIT, name.substring("onExit".length()));
+        }
+        return null;
     }
 
-    private static Optional<String> optional(String value) {
-        return value == null || value.isBlank() ? Optional.empty() : Optional.of(value.trim());
+    private static boolean isHookMethod(MethodModel method) {
+        var flags = method.flags();
+        return flags.has(AccessFlag.PUBLIC)
+                && flags.has(AccessFlag.STATIC)
+                && Descriptors.returnsVoid(method.methodType().stringValue());
     }
 
     private static void skip(Path jar, String name, String reason) {
         PzCoreAgent.log("mod " + jar.getFileName() + " " + name + " skipped: " + reason);
+    }
+
+    private record HookName(MethodHook.Phase phase, String remainder) {}
+
+    private record ResolvedHook(String targetClass, MethodHook hook) {}
+
+    private static final class LazyIndex {
+        private final Supplier<GameApiIndex> supplier;
+        private GameApiIndex value;
+
+        LazyIndex(Supplier<GameApiIndex> supplier) {
+            this.supplier = supplier;
+        }
+
+        GameApiIndex get() {
+            if (value == null) {
+                value = supplier.get();
+            }
+            return value;
+        }
     }
 
     record LoadedMods(HookRegistry registry, List<Path> jars) {

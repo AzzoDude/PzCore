@@ -3,6 +3,7 @@ package zombie.fixture;
 public final class AgentTarget {
     public int calls;
     public int branch;
+    public static int staticCalls;
 
     public void render() {
         calls++;
@@ -10,6 +11,18 @@ public final class AgentTarget {
 
     public void render(int amount) {
         calls += amount;
+    }
+
+    public int value() {
+        return calls;
+    }
+
+    public void exit() {
+        calls += 5;
+    }
+
+    public void GPUInfo() {
+        calls += 7;
     }
 
     public void renderWithReturns() {
@@ -29,5 +42,13 @@ public final class AgentTarget {
         }
     }
 
+    public void explode() {
+        throw new IllegalStateException("boom");
+    }
+
     public static void statik() {}
+
+    public static void statik(int amount) {
+        staticCalls += amount;
+    }
 }

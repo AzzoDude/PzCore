@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -71,7 +70,14 @@ public class TransformerBenchmark {
         var hooks = new ArrayList<MethodHook>();
         for (var i = 0; i < count; i++) {
             hooks.add(new MethodHook(
-                    "com/pzcore/fixture/ModHook", "render", "()V", Optional.of("enter"), Optional.empty()));
+                    "com/pzcore/fixture/ModHook",
+                    "enter",
+                    "(Lzombie/fixture/AgentTarget;)V",
+                    List.of("render"),
+                    "()",
+                    "()V",
+                    false,
+                    MethodHook.Phase.ENTER));
         }
         var byClass = new HashMap<String, List<MethodHook>>();
         byClass.put(TARGET, hooks);

@@ -11,14 +11,20 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class PzCoreTransformerTest {
     private static final String TARGET = "com/pzcore/fixture/TestTarget";
     private static final ClassLoader LOADER = PzCoreTransformerTest.class.getClassLoader();
-    private static final MethodHook HOOK =
-            new MethodHook("com/pzcore/fixture/ModHook", "render", "()V", Optional.empty(), Optional.empty());
+    private static final MethodHook HOOK = new MethodHook(
+            "com/pzcore/fixture/ModHook",
+            "enter",
+            "(Lzombie/fixture/AgentTarget;)V",
+            List.of("render"),
+            "()",
+            "()V",
+            false,
+            MethodHook.Phase.ENTER);
 
     @Test
     void skipsNullInputs() {
@@ -48,7 +54,7 @@ class PzCoreTransformerTest {
     }
 
     @Test
-    void parsesAllowlistedClassWithoutChangingIt() throws IOException {
+    void parsesTargetClassWithoutChangingIt() throws IOException {
         var transformer = transformer(registry(TARGET), false);
 
         assertNull(transformer.transform(null, LOADER, TARGET, null, null, readClass()));

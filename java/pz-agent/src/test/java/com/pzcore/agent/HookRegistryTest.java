@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class HookRegistryTest {
@@ -21,7 +20,7 @@ class HookRegistryTest {
 
     @Test
     void looksUpHooksByClass() {
-        var hook = new MethodHook(TARGET, "renderBackground", "()V", Optional.of("enter"), Optional.of("exit"));
+        var hook = hook();
         var registry = new HookRegistry(Map.of(TARGET, List.of(hook)));
 
         assertFalse(registry.isEmpty());
@@ -33,11 +32,23 @@ class HookRegistryTest {
     @Test
     void copiesHooksFromCaller() {
         var hooks = new ArrayList<MethodHook>();
-        hooks.add(new MethodHook(TARGET, "renderBackground", "()V", Optional.empty(), Optional.empty()));
+        hooks.add(hook());
         var registry = new HookRegistry(Map.of(TARGET, hooks));
 
         hooks.clear();
 
         assertEquals(1, registry.hooksFor(TARGET).size());
+    }
+
+    private static MethodHook hook() {
+        return new MethodHook(
+                "com/example/MainMenuHello",
+                "onExitRenderBackground",
+                "(Lzombie/gameStates/MainScreenState;)V",
+                List.of("renderBackground"),
+                "()",
+                "()V",
+                false,
+                MethodHook.Phase.EXIT);
     }
 }

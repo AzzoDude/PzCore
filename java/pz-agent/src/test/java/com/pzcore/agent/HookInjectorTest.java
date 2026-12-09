@@ -4,25 +4,26 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class HookInjectorTest {
     private static final String TARGET_NAME = "zombie.fixture.AgentTarget";
     private static final String TARGET = "zombie/fixture/AgentTarget";
     private static final String HOOK = "com/pzcore/fixture/ModHook";
+    private static final String INSTANCE_HOOK = "(Lzombie/fixture/AgentTarget;)V";
 
     @Test
     void injectsEnterAtMethodEntry() throws Exception {
-        var transformed = inject(hook("render", "()V", "enter"));
-
-        var type = load(transformed);
+        var type = load(inject(enter("render", "()", "()V")));
         var instance = type.getConstructor().newInstance();
+
         type.getMethod("render").invoke(instance);
 
         assertEquals(11, type.getField("calls").getInt(instance));
@@ -30,46 +31,57 @@ class HookInjectorTest {
 
     @Test
     void injectsMultipleHooks() throws Exception {
-        var transformed = HookInjector.inject(
-                TARGET,
-                readClass(TARGET + ".class"),
-                List.of(hook("render", "()V", "enter"), hook("render", "()V", "enterTwice")));
-
-        var type = load(transformed);
+        var type = load(inject(List.of(
+                enter("render", "()", "()V"),
+                hook("enterTwice", INSTANCE_HOOK, "render", "()", "()V", false, MethodHook.Phase.ENTER))));
         var instance = type.getConstructor().newInstance();
+
         type.getMethod("render").invoke(instance);
 
         assertEquals(31, type.getField("calls").getInt(instance));
     }
 
     @Test
-    void ignoresIneligibleMethods() throws IOException {
-        var hooks = List.of(
-                hook("<init>", "()V", "enter"), hook("statik", "()V", "enter"), hook("render", "(I)V", "enter"));
+    void injectsEnterAndExitTogether() throws Exception {
+        var type = load(inject(List.of(enter("render", "()", "()V"), exit("render", "()", "()V"))));
+        var instance = type.getConstructor().newInstance();
 
-        assertNull(HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks));
+        type.getMethod("render").invoke(instance);
+
+        assertEquals(111, type.getField("calls").getInt(instance));
     }
 
     @Test
-    void hookFailureDoesNotEscape() throws Exception {
-        var transformed = inject(hook("render", "()V", "explode"));
-
-        var type = load(transformed);
+    void injectsInstanceHookWithParameters() throws Exception {
+        var type = load(inject(hook(
+                "withArgs",
+                "(Lzombie/fixture/AgentTarget;I)V",
+                "render",
+                "(I)",
+                "(I)V",
+                false,
+                MethodHook.Phase.ENTER)));
         var instance = type.getConstructor().newInstance();
 
-        assertDoesNotThrow(() -> type.getMethod("render").invoke(instance));
-        assertEquals(1, type.getField("calls").getInt(instance));
+        type.getMethod("render", int.class).invoke(instance, 10);
+
+        assertEquals(20, type.getField("calls").getInt(instance));
+    }
+
+    @Test
+    void injectsStaticTargetHook() throws Exception {
+        var type = load(inject(hook("statik", "(I)V", "statik", "(I)", "(I)V", true, MethodHook.Phase.ENTER)));
+        type.getField("staticCalls").setInt(null, 0);
+
+        type.getMethod("statik", int.class).invoke(null, 5);
+
+        assertEquals(10, type.getField("staticCalls").getInt(null));
     }
 
     @Test
     void injectsExitBeforeEveryReturn() throws Exception {
-        var transformed = HookInjector.inject(
-                TARGET,
-                readClass(TARGET + ".class"),
-                List.of(new MethodHook(HOOK, "renderWithReturns", "()V", Optional.empty(), Optional.of("exit"))));
-        assertNotNull(transformed);
+        var type = load(inject(exit("renderWithReturns", "()", "()V")));
 
-        var type = load(transformed);
         var first = type.getConstructor().newInstance();
         type.getField("branch").setInt(first, 0);
         type.getMethod("renderWithReturns").invoke(first);
@@ -83,14 +95,39 @@ class HookInjectorTest {
     }
 
     @Test
-    void exitHookFailureDoesNotReachOriginalHandler() throws Exception {
-        var transformed = HookInjector.inject(
-                TARGET,
-                readClass(TARGET + ".class"),
-                List.of(new MethodHook(HOOK, "renderWithHandler", "()V", Optional.empty(), Optional.of("explode"))));
-        assertNotNull(transformed);
+    void injectsExitForNonVoidReturn() throws Exception {
+        var type = load(inject(exit("value", "()", "()I")));
+        var instance = type.getConstructor().newInstance();
 
-        var type = load(transformed);
+        var returned = type.getMethod("value").invoke(instance);
+
+        assertEquals(0, returned);
+        assertEquals(100, type.getField("calls").getInt(instance));
+    }
+
+    @Test
+    void exitRunsWhenMethodThrows() throws Exception {
+        var type = load(inject(exit("explode", "()", "()V")));
+        var instance = type.getConstructor().newInstance();
+
+        assertThrows(
+                InvocationTargetException.class, () -> type.getMethod("explode").invoke(instance));
+        assertEquals(100, type.getField("calls").getInt(instance));
+    }
+
+    @Test
+    void hookFailureDoesNotEscape() throws Exception {
+        var type = load(inject(hook("explode", INSTANCE_HOOK, "render", "()", "()V", false, MethodHook.Phase.ENTER)));
+        var instance = type.getConstructor().newInstance();
+
+        assertDoesNotThrow(() -> type.getMethod("render").invoke(instance));
+        assertEquals(1, type.getField("calls").getInt(instance));
+    }
+
+    @Test
+    void exitHookFailureDoesNotReachOriginalHandler() throws Exception {
+        var type = load(
+                inject(hook("explode", INSTANCE_HOOK, "renderWithHandler", "()", "()V", false, MethodHook.Phase.EXIT)));
         var instance = type.getConstructor().newInstance();
 
         assertDoesNotThrow(() -> type.getMethod("renderWithHandler").invoke(instance));
@@ -99,26 +136,70 @@ class HookInjectorTest {
 
     @Test
     void brokenHookDoesNotSuppressOtherHooks() throws Exception {
-        var transformed = HookInjector.inject(
-                TARGET,
-                readClass(TARGET + ".class"),
-                List.of(hook("render", "()V", "explode"), hook("render", "()V", "enter")));
-
-        var type = load(transformed);
+        var type = load(inject(List.of(
+                hook("explode", INSTANCE_HOOK, "render", "()", "()V", false, MethodHook.Phase.ENTER),
+                enter("render", "()", "()V"))));
         var instance = type.getConstructor().newInstance();
 
         assertDoesNotThrow(() -> type.getMethod("render").invoke(instance));
         assertEquals(11, type.getField("calls").getInt(instance));
     }
 
-    private static byte[] inject(MethodHook hook) throws IOException {
-        var transformed = HookInjector.inject(TARGET, readClass(TARGET + ".class"), List.of(hook));
-        assertNotNull(transformed);
-        return transformed;
+    @Test
+    void ignoresIneligibleMethods() throws IOException {
+        var hooks = List.of(
+                hook("enter", INSTANCE_HOOK, "<init>", "()", "()V", false, MethodHook.Phase.ENTER),
+                hook("enter", INSTANCE_HOOK, "statik", "()", "()V", false, MethodHook.Phase.ENTER),
+                hook("enter", INSTANCE_HOOK, "render", "(I)", "()V", false, MethodHook.Phase.ENTER));
+
+        assertNull(HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks));
     }
 
-    private static MethodHook hook(String method, String descriptor, String enter) {
-        return new MethodHook(HOOK, method, descriptor, Optional.of(enter), Optional.empty());
+    @Test
+    void exitHookFailureOnThrowingMethodDoesNotEscape() throws Exception {
+        var type = load(inject(hook("explode", INSTANCE_HOOK, "explode", "()", "()V", false, MethodHook.Phase.EXIT)));
+        var instance = type.getConstructor().newInstance();
+
+        assertThrows(
+                InvocationTargetException.class, () -> type.getMethod("explode").invoke(instance));
+        assertEquals(0, type.getField("calls").getInt(instance));
+    }
+
+    private static MethodHook enter(String targetMethod, String params, String descriptor) {
+        return hook("enter", INSTANCE_HOOK, targetMethod, params, descriptor, false, MethodHook.Phase.ENTER);
+    }
+
+    private static MethodHook exit(String targetMethod, String params, String descriptor) {
+        return hook("exit", INSTANCE_HOOK, targetMethod, params, descriptor, false, MethodHook.Phase.EXIT);
+    }
+
+    private static MethodHook hook(
+            String hookMethod,
+            String hookDescriptor,
+            String targetMethod,
+            String targetParams,
+            String targetDescriptor,
+            boolean targetStatic,
+            MethodHook.Phase phase) {
+        return new MethodHook(
+                HOOK,
+                hookMethod,
+                hookDescriptor,
+                List.of(targetMethod),
+                targetParams,
+                targetDescriptor,
+                targetStatic,
+                phase);
+    }
+
+    private static byte[] inject(MethodHook hook) throws IOException {
+        return inject(List.of(hook));
+    }
+
+    private static byte[] inject(List<MethodHook> hooks) throws IOException {
+        var transformed = HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks);
+        assertNotNull(transformed);
+        return transformed;
     }
 
     private static Class<?> load(byte[] targetBytes) throws IOException, ClassNotFoundException {

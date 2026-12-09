@@ -10,19 +10,14 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
-import java.util.jar.Manifest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ModLoaderTest {
     private static final String TARGET = "zombie/fixture/AgentTarget";
-    private static final String HOOK = "com/pzcore/fixture/ModHook";
-    private static final Set<String> ALLOWED = Set.of(HookTargets.key(TARGET, "render", "()V"));
+    private static final String HOOKS = "com/pzcore/fixture/AutoHooks";
 
     @TempDir
     Path temp;
@@ -30,207 +25,176 @@ class ModLoaderTest {
     private int jars;
 
     @Test
-    void loadsValidPatch() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Enter", "enter",
-                        "PzCore-Patch-Exit", "exit"),
-                HOOK + ".class");
+    void loadsAutoDiscoveredHooks() throws IOException {
+        var jar = writeJar(HOOKS + ".class");
 
-        var mods = ModLoader.load(jar, ALLOWED);
+        var mods = ModLoader.load(jar, ModLoaderTest::staticIndex);
 
         assertEquals(List.of(jar), mods.jars());
         assertFalse(mods.registry().isEmpty());
-        assertEquals(
-                List.of(new MethodHook(HOOK, "render", "()V", Optional.of("enter"), Optional.of("exit"))),
-                mods.registry().hooksFor(TARGET));
+        assertEquals(7, mods.registry().hooksFor(TARGET).size());
     }
 
     @Test
-    void ignoresJarWithoutFormat() throws IOException {
-        var jar = writeJar(new Attributes(), HOOK + ".class", section("PzCore-Patch-Target", TARGET), HOOK + ".class");
+    void derivesInstanceTargetAndParameters() throws IOException {
+        var render = findHook(hooks(), "onEnterRender", "()");
 
-        assertTrue(registry(jar).isEmpty());
+        assertEquals(HOOKS, render.hookClass());
+        assertEquals("(Lzombie/fixture/AgentTarget;)V", render.hookDescriptor());
+        assertEquals(List.of("render"), render.targetMethods());
+        assertEquals("()V", render.targetDescriptor());
+        assertFalse(render.targetStatic());
+        assertEquals(MethodHook.Phase.ENTER, render.phase());
     }
 
     @Test
-    void skipsNonZombieTarget() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", "com/pzcore/fixture/TestTarget",
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Exit", "exit"),
-                HOOK + ".class");
+    void derivesParametersForOverloadedHook() throws IOException {
+        var render = findHook(hooks(), "onEnterRender", "(I)");
 
-        assertTrue(registry(jar).isEmpty());
+        assertEquals("(Lzombie/fixture/AgentTarget;I)V", render.hookDescriptor());
+        assertEquals("(I)V", render.targetDescriptor());
     }
 
     @Test
-    void skipsNonVoidDescriptor() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "(I)I",
-                        "PzCore-Patch-Exit", "exit"),
-                HOOK + ".class");
+    void ignoresShortEnterAndExitPrefixes() throws IOException {
+        var hooks = hooks();
 
-        assertTrue(registry(jar).isEmpty());
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("enterRender")));
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("exitRender")));
+        assertEquals(7, hooks.size());
     }
 
     @Test
-    void skipsHookWithWrongShape() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Enter", "withArgs"),
-                HOOK + ".class");
+    void barePhaseMapsToLifecycleMethod() throws IOException {
+        var hook = find(hooks(), "exit", "()", MethodHook.Phase.EXIT);
 
-        assertTrue(registry(jar).isEmpty());
+        assertEquals("onExit", hook.hookMethod());
+        assertEquals("()V", hook.targetDescriptor());
     }
 
     @Test
-    void skipsInstanceHook() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Enter", "instance"),
-                HOOK + ".class");
+    void fallsBackToLiteralMethodName() throws IOException {
+        var hook = find(hooks(), "GPUInfo", "()", MethodHook.Phase.EXIT);
 
-        assertTrue(registry(jar).isEmpty());
+        assertEquals("onExitGPUInfo", hook.hookMethod());
+        assertEquals(List.of("GPUInfo"), hook.targetMethods());
     }
 
     @Test
-    void skipsMissingHookClass() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Exit", "exit"));
+    void resolvesStaticTargetFromIndex() throws IOException {
+        var hook = find(hooks(), "statik", "(I)", MethodHook.Phase.ENTER);
 
-        assertTrue(registry(jar).isEmpty());
+        assertTrue(hook.targetStatic());
+        assertEquals("onEnterStatik", hook.hookMethod());
+        assertEquals("(I)V", hook.targetDescriptor());
     }
 
     @Test
-    void requiresEnterOrExit() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V"),
-                HOOK + ".class");
+    void skipsAmbiguousStaticTarget() throws IOException {
+        var jar = writeJar(HOOKS + ".class");
+        var ambiguous = GameApiIndex.of(List.of(
+                new GameApiIndex.TargetMethod("zombie/fixture/A", "statik", "(I)", "(I)V", true),
+                new GameApiIndex.TargetMethod("zombie/fixture/B", "statik", "(I)", "(I)V", true)));
 
-        assertTrue(registry(jar).isEmpty());
+        var hooks = ModLoader.load(jar, () -> ambiguous).registry().hooksFor(TARGET);
+
+        assertEquals(6, hooks.size());
+        assertTrue(hooks.stream().noneMatch(MethodHook::targetStatic));
     }
 
     @Test
-    void loadsMultipleJarsFromDirectory() throws IOException {
-        var mods = Files.createDirectories(temp.resolve("mods"));
-        for (var name : List.of("a.jar", "b.jar")) {
-            writeJar(
-                    mods.resolve(name),
-                    mainAttributes(),
-                    HOOK + ".class",
-                    section(
-                            "PzCore-Patch-Target", TARGET,
-                            "PzCore-Patch-Method", "render",
-                            "PzCore-Patch-Descriptor", "()V",
-                            "PzCore-Patch-Exit", "exit"),
-                    HOOK + ".class");
-        }
+    void skipsStaticHookWithoutIndex() throws IOException {
+        var jar = writeJar(HOOKS + ".class");
 
-        assertEquals(
-                2, ModLoader.load(mods, ALLOWED).registry().hooksFor(TARGET).size());
+        var hooks = ModLoader.load(jar, () -> GameApiIndex.EMPTY).registry().hooksFor(TARGET);
+
+        assertEquals(6, hooks.size());
+        assertTrue(hooks.stream().noneMatch(MethodHook::targetStatic));
     }
 
     @Test
-    void skipsTargetOutsideAllowlist() throws IOException {
-        var jar = writeJar(
-                mainAttributes(),
-                HOOK + ".class",
-                section(
-                        "PzCore-Patch-Target", TARGET,
-                        "PzCore-Patch-Method", "render",
-                        "PzCore-Patch-Descriptor", "()V",
-                        "PzCore-Patch-Exit", "exit"),
-                HOOK + ".class");
+    void rejectsNonPublicHookClass() throws IOException {
+        var jar = writeJar("com/pzcore/fixture/HiddenHooks.class");
 
-        var mods = ModLoader.load(jar);
+        var mods = ModLoader.load(jar, ModLoaderTest::staticIndex);
 
         assertTrue(mods.registry().isEmpty());
         assertTrue(mods.jars().isEmpty());
     }
 
     @Test
-    void buildsHookDescriptor() {
-        assertEquals("(Lzombie/fixture/AgentTarget;)V", ModLoader.hookDescriptor(TARGET, "()V"));
-        assertEquals("(Lzombie/fixture/AgentTarget;II)V", ModLoader.hookDescriptor(TARGET, "(II)V"));
+    void ignoresJarWithoutHooks() throws IOException {
+        var jar = writeJar("com/pzcore/fixture/TestTarget.class");
+
+        var mods = ModLoader.load(jar, ModLoaderTest::staticIndex);
+
+        assertTrue(mods.registry().isEmpty());
+        assertTrue(mods.jars().isEmpty());
     }
 
-    private static HookRegistry registry(Path jar) {
-        return ModLoader.load(jar, ALLOWED).registry();
+    @Test
+    void ignoresNonHookAndInvalidMethods() throws IOException {
+        var hooks = hooks();
+
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("helper")));
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("onExitObject")));
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("onExitReturnsInt")));
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("onExitInstance")));
+        assertTrue(hooks.stream().noneMatch(hook -> hook.hookMethod().equals("onExitPackagePrivate")));
     }
 
-    private Path writeJar(Attributes main, String sectionName, Attributes section, String... classes)
-            throws IOException {
-        return writeJar(temp.resolve("mod-" + jars++ + ".jar"), main, sectionName, section, classes);
+    @Test
+    void loadsMultipleJarsFromDirectory() throws IOException {
+        var mods = Files.createDirectories(temp.resolve("mods"));
+        writeJar(mods.resolve("a.jar"), HOOKS + ".class");
+        writeJar(mods.resolve("b.jar"), HOOKS + ".class");
+
+        var loaded = ModLoader.load(mods, ModLoaderTest::staticIndex);
+
+        assertEquals(14, loaded.registry().hooksFor(TARGET).size());
+        assertEquals(2, loaded.jars().size());
     }
 
-    private Path writeJar(Path target, Attributes main, String sectionName, Attributes section, String... classes)
-            throws IOException {
-        var manifest = new Manifest();
-        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        manifest.getMainAttributes().putAll(main);
-        if (section != null) {
-            manifest.getEntries().put(sectionName, section);
-        }
-        try (var out = new JarOutputStream(Files.newOutputStream(target), manifest)) {
-            for (var className : classes) {
-                out.putNextEntry(new JarEntry(className));
-                out.write(readClass(className));
+    private List<MethodHook> hooks() throws IOException {
+        return ModLoader.load(writeJar(HOOKS + ".class"), ModLoaderTest::staticIndex)
+                .registry()
+                .hooksFor(TARGET);
+    }
+
+    private static MethodHook find(List<MethodHook> hooks, String targetMethod, String params, MethodHook.Phase phase) {
+        return hooks.stream()
+                .filter(hook -> hook.targetMethods().contains(targetMethod))
+                .filter(hook -> hook.targetParams().equals(params))
+                .filter(hook -> hook.phase() == phase)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static MethodHook findHook(List<MethodHook> hooks, String hookMethod, String params) {
+        return hooks.stream()
+                .filter(hook -> hook.hookMethod().equals(hookMethod))
+                .filter(hook -> hook.targetParams().equals(params))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static GameApiIndex staticIndex() {
+        return GameApiIndex.of(List.of(new GameApiIndex.TargetMethod(TARGET, "statik", "(I)", "(I)V", true)));
+    }
+
+    private Path writeJar(String... classes) throws IOException {
+        return writeJar(temp.resolve("mod-" + jars++ + ".jar"), classes);
+    }
+
+    private static Path writeJar(Path target, String... classes) throws IOException {
+        try (var out = new JarOutputStream(Files.newOutputStream(target))) {
+            for (var name : classes) {
+                out.putNextEntry(new JarEntry(name));
+                out.write(readClass(name));
                 out.closeEntry();
             }
         }
         return target;
-    }
-
-    private static Attributes mainAttributes() {
-        return attributes("PzCore-Mod-Format", "1");
-    }
-
-    private static Attributes section(String... pairs) {
-        return attributes(pairs);
-    }
-
-    private static Attributes attributes(String... pairs) {
-        var attributes = new Attributes();
-        for (var i = 0; i < pairs.length; i += 2) {
-            attributes.putValue(pairs[i], pairs[i + 1]);
-        }
-        return attributes;
     }
 
     private static byte[] readClass(String name) throws IOException {

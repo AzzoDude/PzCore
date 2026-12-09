@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -70,10 +69,13 @@ public class InjectedCallBenchmark {
     private static MethodHook hook(boolean enter) {
         return new MethodHook(
                 HOOK,
-                "render",
+                enter ? "enter" : "exit",
+                "(Lzombie/fixture/BenchTarget;)V",
+                List.of("render"),
+                "()",
                 "()V",
-                enter ? Optional.of("enter") : Optional.empty(),
-                enter ? Optional.empty() : Optional.of("exit"));
+                false,
+                enter ? MethodHook.Phase.ENTER : MethodHook.Phase.EXIT);
     }
 
     private static Call load(List<MethodHook> hooks) throws Exception {

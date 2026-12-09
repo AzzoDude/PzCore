@@ -19,7 +19,13 @@ public final class ModHook {
         throw new IllegalStateException("boom");
     }
 
-    public static void withArgs(AgentTarget target, int value) {}
+    public static void withArgs(AgentTarget target, int value) {
+        target.calls += value;
+    }
+
+    public static void statik(int value) {
+        AgentTarget.staticCalls += value;
+    }
 
     public void instance(AgentTarget target) {}
 }
