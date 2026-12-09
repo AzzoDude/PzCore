@@ -158,6 +158,30 @@ class ModLoaderTest {
     }
 
     @Test
+    void sortsHooksByOrder() throws IOException {
+        var dir = Files.createDirectories(temp.resolve("ordered"));
+        writeJar(dir.resolve("a.jar"), "com/pzcore/fixture/AutoHooks.class");
+        writeJar(dir.resolve("b.jar"), "com/pzcore/fixture/OrderedHooks.class");
+
+        var hooks = ModLoader.load(dir, ModLoaderTest::staticIndex).registry().hooksFor(TARGET);
+
+        assertEquals("com/pzcore/fixture/AutoHooks", hooks.getFirst().hookClass());
+        assertEquals("com/pzcore/fixture/OrderedHooks", hooks.getLast().hookClass());
+        assertEquals(50, hooks.getLast().order());
+    }
+
+    @Test
+    void deduplicatesSameHookFromTwoJars() throws IOException {
+        var dir = Files.createDirectories(temp.resolve("dupes"));
+        writeJar(dir.resolve("a.jar"), "com/pzcore/fixture/AutoHooks.class");
+        writeJar(dir.resolve("b.jar"), "com/pzcore/fixture/AutoHooks.class");
+
+        var hooks = ModLoader.load(dir, ModLoaderTest::staticIndex).registry().hooksFor(TARGET);
+
+        assertEquals(7, hooks.size());
+    }
+
+    @Test
     void loadsMultipleJarsFromDirectory() throws IOException {
         var mods = Files.createDirectories(temp.resolve("mods"));
         writeJar(mods.resolve("a.jar"), HOOKS + ".class");
@@ -165,7 +189,7 @@ class ModLoaderTest {
 
         var loaded = ModLoader.load(mods, ModLoaderTest::staticIndex);
 
-        assertEquals(14, loaded.registry().hooksFor(TARGET).size());
+        assertEquals(7, loaded.registry().hooksFor(TARGET).size());
         assertEquals(2, loaded.jars().size());
     }
 

@@ -2,6 +2,7 @@ package com.pzcore.agent;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -99,6 +101,7 @@ final class ModLoader {
         }
         var hookClass = entryName.substring(0, entryName.length() - ".class".length());
         var publicClass = model.flags().has(AccessFlag.PUBLIC);
+        var order = order(model);
         for (var method : model.methods()) {
             var name = method.methodName().stringValue();
             var hookName = parseHookName(name);
@@ -113,7 +116,7 @@ final class ModLoader {
                 skip(jar, entryName, name + " must be public static with a supported signature");
                 continue;
             }
-            var resolved = resolve(hookClass, method, hookName, index);
+            var resolved = resolve(hookClass, method, hookName, index, order);
             if (resolved == null) {
                 continue;
             }
@@ -123,16 +126,17 @@ final class ModLoader {
         }
     }
 
-    private static ResolvedHook resolve(String hookClass, MethodModel method, HookName hookName, LazyIndex index) {
+    private static ResolvedHook resolve(
+            String hookClass, MethodModel method, HookName hookName, LazyIndex index, int order) {
         var hookMethod = method.methodName().stringValue();
         var hookDescriptor = method.methodType().stringValue();
         var targetMethods = targetMethods(hookName);
         var firstParameter = Descriptors.firstParameterType(hookDescriptor);
         if (firstParameter != null && firstParameter.startsWith("Lzombie/") && firstParameter.endsWith(";")) {
             return resolveInstance(
-                    hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), firstParameter);
+                    hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), firstParameter, order);
         }
-        return resolveStatic(hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), index);
+        return resolveStatic(hookClass, hookMethod, hookDescriptor, targetMethods, hookName.phase(), index, order);
     }
 
     private static ResolvedHook resolveInstance(
@@ -141,7 +145,8 @@ final class ModLoader {
             String hookDescriptor,
             List<String> targetMethods,
             MethodHook.Phase phase,
-            String firstParameter) {
+            String firstParameter,
+            int order) {
         var targetClass = firstParameter.substring(1, firstParameter.length() - 1);
         if (!HookTargets.isAllowed(targetClass)) {
             PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: target must be a zombie/ class");
@@ -153,7 +158,15 @@ final class ModLoader {
             return new ResolvedHook(
                     targetClass,
                     new MethodHook(
-                            hookClass, hookMethod, hookDescriptor, targetMethods, targetParams, "", false, phase));
+                            hookClass,
+                            hookMethod,
+                            hookDescriptor,
+                            targetMethods,
+                            targetParams,
+                            "",
+                            false,
+                            phase,
+                            order));
         }
         var match = findMethod(model, targetMethods, targetParams, false);
         if (match == null && phase == MethodHook.Phase.EXIT) {
@@ -168,8 +181,10 @@ final class ModLoader {
             }
         }
         if (match == null) {
+            var declaring = declaringClass(targetClass, targetMethods, targetParams, false);
+            var hint = declaring == null ? "" : " (declared on " + declaring + ", use it as the receiver)";
             PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: no instance method " + targetMethods
-                    + targetParams + " on " + targetClass);
+                    + targetParams + " on " + targetClass + hint);
             return null;
         }
         return new ResolvedHook(
@@ -182,7 +197,8 @@ final class ModLoader {
                         targetParams,
                         match.methodType().stringValue(),
                         false,
-                        phase));
+                        phase,
+                        order));
     }
 
     private static ResolvedHook resolveStatic(
@@ -191,7 +207,8 @@ final class ModLoader {
             String hookDescriptor,
             List<String> targetMethods,
             MethodHook.Phase phase,
-            LazyIndex index) {
+            LazyIndex index,
+            int order) {
         var params = Descriptors.paramsOf(hookDescriptor);
         var matches = staticMatches(targetMethods, params, index);
         if (matches.isEmpty() && phase == MethodHook.Phase.EXIT) {
@@ -225,7 +242,41 @@ final class ModLoader {
                         target.params(),
                         target.descriptor(),
                         true,
-                        phase));
+                        phase,
+                        order));
+    }
+
+    private static int order(ClassModel model) {
+        for (var field : model.fields()) {
+            if (!field.fieldName().stringValue().equals("ORDER")) {
+                continue;
+            }
+            if (!field.fieldType().stringValue().equals("I")) {
+                continue;
+            }
+            var attribute = field.findAttribute(Attributes.constantValue());
+            if (attribute.isPresent() && attribute.get().constant().constantValue() instanceof Integer value) {
+                return value;
+            }
+        }
+        return 0;
+    }
+
+    private static String declaringClass(
+            String targetClass, List<String> methodNames, String params, boolean isStatic) {
+        var current = targetClass;
+        var seen = new HashSet<String>();
+        while (current != null && seen.add(current)) {
+            var model = loadClassModel(current);
+            if (model == null) {
+                return null;
+            }
+            if (findMethod(model, methodNames, params, isStatic) != null) {
+                return current;
+            }
+            current = model.superclass().map(entry -> entry.asInternalName()).orElse(null);
+        }
+        return null;
     }
 
     private static List<GameApiIndex.TargetMethod> staticMatches(

@@ -40,6 +40,17 @@ class HookRegistryTest {
         assertEquals(1, registry.hooksFor(TARGET).size());
     }
 
+    @Test
+    void sortsAndDeduplicatesHooks() {
+        var late = new MethodHook(
+                "b/Hook", "exit", "()V", List.of("render"), "()", "()V", false, MethodHook.Phase.EXIT, 10);
+        var early = new MethodHook(
+                "a/Hook", "exit", "()V", List.of("render"), "()", "()V", false, MethodHook.Phase.EXIT, 0);
+        var registry = new HookRegistry(Map.of(TARGET, List.of(late, early, late)));
+
+        assertEquals(List.of(early, late), registry.hooksFor(TARGET));
+    }
+
     private static MethodHook hook() {
         return new MethodHook(
                 "com/example/MainMenuHello",
