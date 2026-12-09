@@ -13,24 +13,43 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 public final class StubWriter {
     static final int FORMAT = 1;
+    static final String SCOPE = "signature-closure";
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final int BUFFER_SIZE = 8192;
     private static final String MANIFEST_ENTRY = "META-INF/MANIFEST.MF";
 
     private final Path gameJar;
+    private String gameSha256;
 
     public StubWriter(Path gameJar) {
         this.gameJar = gameJar;
     }
 
+    public boolean isCurrent(Path output) throws IOException {
+        if (!Files.isRegularFile(output)) {
+            return false;
+        }
+        try (var jar = new JarFile(output.toFile())) {
+            var manifest = jar.getManifest();
+            if (manifest == null) {
+                return false;
+            }
+            var attributes = manifest.getMainAttributes();
+            return Integer.toString(FORMAT).equals(attributes.getValue("PzCore-Stub-Format"))
+                    && SCOPE.equals(attributes.getValue("PzCore-Stub-Scope"))
+                    && sha256().equals(attributes.getValue("PzCore-Game-SHA256"));
+        }
+    }
+
     public Summary write(Set<String> classNames, Path output) throws IOException {
-        var sha256 = sha256(gameJar);
+        var sha256 = sha256();
         var stubs = new TreeMap<String, byte[]>();
         var classMajor = 0;
 
@@ -73,7 +92,7 @@ public final class StubWriter {
                 .put("Specification-Title", "Project Zomboid")
                 .put("Automatic-Module-Name", "pzcore.stubs")
                 .put("PzCore-Stub-Format", Integer.toString(FORMAT))
-                .put("PzCore-Stub-Scope", "signature-closure")
+                .put("PzCore-Stub-Scope", SCOPE)
                 .put("PzCore-Stub-Classes", Integer.toString(stubs.size()))
                 .put("PzCore-Class-Major", Integer.toString(classMajor))
                 .put("PzCore-Game-SHA256", sha256)
@@ -101,6 +120,13 @@ public final class StubWriter {
     private static String createdBy() {
         var version = StubWriter.class.getPackage().getImplementationVersion();
         return version == null ? "pzstub" : "pzstub " + version;
+    }
+
+    private String sha256() throws IOException {
+        if (gameSha256 == null) {
+            gameSha256 = sha256(gameJar);
+        }
+        return gameSha256;
     }
 
     private static String sha256(Path file) throws IOException {

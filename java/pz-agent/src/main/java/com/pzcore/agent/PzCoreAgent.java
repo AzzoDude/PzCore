@@ -55,6 +55,7 @@ public final class PzCoreAgent {
             return;
         }
 
+        var startedAt = TransformStats.isEnabled() ? System.nanoTime() : 0L;
         try {
             var outcome = evaluate(args);
             if (outcome.state() == State.RUNNING) {
@@ -62,6 +63,9 @@ public final class PzCoreAgent {
             }
             log(outcome.message());
             STATE.set(outcome.state());
+            if (TransformStats.isEnabled()) {
+                log("premain: " + ((System.nanoTime() - startedAt) / 1_000_000) + " ms");
+            }
         } catch (Throwable t) {
             STATE.set(State.DISABLED);
             log("initialization failed: " + t.getClass().getName() + messageSuffix(t));

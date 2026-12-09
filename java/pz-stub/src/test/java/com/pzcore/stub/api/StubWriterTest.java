@@ -82,6 +82,30 @@ class StubWriterTest {
     }
 
     @Test
+    void reportsCurrentOutput() throws IOException {
+        var source = TestJar.write(temp.resolve("game.jar"), ROOT + ".class", MIDDLE + ".class");
+        var output = temp.resolve("zombie.jar");
+        var writer = new StubWriter(source);
+
+        assertFalse(writer.isCurrent(output));
+
+        writer.write(Set.of(ROOT, MIDDLE), output);
+
+        assertTrue(writer.isCurrent(output));
+    }
+
+    @Test
+    void reportsStaleAfterGameChanges() throws IOException {
+        var source = TestJar.write(temp.resolve("game.jar"), ROOT + ".class");
+        var output = temp.resolve("zombie.jar");
+        new StubWriter(source).write(Set.of(ROOT), output);
+
+        var changed = TestJar.write(temp.resolve("changed.jar"), ROOT + ".class", MIDDLE + ".class");
+
+        assertFalse(new StubWriter(changed).isCurrent(output));
+    }
+
+    @Test
     void realInstallStubWhenEnabled() throws IOException {
         Assumptions.assumeTrue(Boolean.getBoolean("pzcore.realInstall"));
 

@@ -57,6 +57,11 @@ public final class Main {
         }
 
         var gameJar = installs.getFirst().resolve("projectzomboid.jar");
+        var writer = new StubWriter(gameJar);
+        if (writer.isCurrent(output)) {
+            System.out.println("up to date: " + output.toAbsolutePath());
+            return 0;
+        }
         var closure = new ApiClosure(gameJar).classes();
         var parent = output.toAbsolutePath().getParent();
         if (parent != null) {
