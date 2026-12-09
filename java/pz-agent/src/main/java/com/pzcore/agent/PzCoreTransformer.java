@@ -38,16 +38,19 @@ final class PzCoreTransformer implements ClassFileTransformer {
             ProtectionDomain protectionDomain,
             byte[] classfileBuffer) {
         stats.callback();
-        if (disabled.get() || className == null || loader == null || classfileBuffer == null) {
+        if (className == null || loader == null || classfileBuffer == null) {
             return null;
         }
 
-        if (registry.isEmpty() || isDenied(className)) {
+        if (registry.isEmpty()) {
             return null;
         }
-
         var hooks = registry.hooksFor(className);
         if (hooks.isEmpty()) {
+            return null;
+        }
+
+        if (disabled.get() || isDenied(className)) {
             return null;
         }
         stats.nameHit();
