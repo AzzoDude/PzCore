@@ -45,10 +45,7 @@ class HookInjectorTest {
     @Test
     void ignoresIneligibleMethods() throws IOException {
         var hooks = List.of(
-                hook("<init>", "()V", "enter"),
-                hook("statik", "()V", "enter"),
-                hook("render", "(I)V", "enter"),
-                new MethodHook(HOOK, "render", "()V", Optional.empty(), Optional.of("exit")));
+                hook("<init>", "()V", "enter"), hook("statik", "()V", "enter"), hook("render", "(I)V", "enter"));
 
         assertNull(HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks));
     }
@@ -61,6 +58,42 @@ class HookInjectorTest {
         var instance = type.getConstructor().newInstance();
 
         assertDoesNotThrow(() -> type.getMethod("render").invoke(instance));
+        assertEquals(1, type.getField("calls").getInt(instance));
+    }
+
+    @Test
+    void injectsExitBeforeEveryReturn() throws Exception {
+        var transformed = HookInjector.inject(
+                TARGET,
+                readClass(TARGET + ".class"),
+                List.of(new MethodHook(HOOK, "renderWithReturns", "()V", Optional.empty(), Optional.of("exit"))));
+        assertNotNull(transformed);
+
+        var type = load(transformed);
+        var first = type.getConstructor().newInstance();
+        type.getField("branch").setInt(first, 0);
+        type.getMethod("renderWithReturns").invoke(first);
+
+        var second = type.getConstructor().newInstance();
+        type.getField("branch").setInt(second, 1);
+        type.getMethod("renderWithReturns").invoke(second);
+
+        assertEquals(101, type.getField("calls").getInt(first));
+        assertEquals(102, type.getField("calls").getInt(second));
+    }
+
+    @Test
+    void exitHookFailureDoesNotReachOriginalHandler() throws Exception {
+        var transformed = HookInjector.inject(
+                TARGET,
+                readClass(TARGET + ".class"),
+                List.of(new MethodHook(HOOK, "renderWithHandler", "()V", Optional.empty(), Optional.of("explode"))));
+        assertNotNull(transformed);
+
+        var type = load(transformed);
+        var instance = type.getConstructor().newInstance();
+
+        assertDoesNotThrow(() -> type.getMethod("renderWithHandler").invoke(instance));
         assertEquals(1, type.getField("calls").getInt(instance));
     }
 

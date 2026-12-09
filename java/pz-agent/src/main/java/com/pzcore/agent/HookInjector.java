@@ -6,6 +6,7 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.CodeTransform;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
@@ -22,7 +23,7 @@ final class HookInjector {
 
     static byte[] inject(String className, byte[] bytes, List<MethodHook> hooks) {
         var model = CLASS_FILE.parse(bytes);
-        var applied = new int[1];
+        var changed = new boolean[1];
         var transform = ClassTransform.transformingMethods((builder, element) -> {
             if (!(element instanceof CodeModel code)) {
                 builder.with(element);
@@ -34,10 +35,10 @@ final class HookInjector {
                 builder.with(code);
                 return;
             }
-            builder.transformCode(code, prepend(className, methodHooks, applied));
+            builder.transformCode(code, transform(className, methodHooks, changed));
         });
         var transformed = CLASS_FILE.transformClass(model, transform);
-        return applied[0] == 0 ? null : transformed;
+        return changed[0] ? transformed : null;
     }
 
     private static List<MethodHook> hooksFor(List<MethodHook> hooks, MethodModel method) {
@@ -47,25 +48,33 @@ final class HookInjector {
             return List.of();
         }
         return hooks.stream()
-                .filter(hook -> hook.enter().isPresent())
+                .filter(hook -> hook.enter().isPresent() || hook.exit().isPresent())
                 .filter(hook ->
                         hook.methodName().equals(name) && hook.descriptor().equals(descriptor))
                 .toList();
     }
 
-    private static CodeTransform prepend(String className, List<MethodHook> hooks, int[] applied) {
+    private static CodeTransform transform(String className, List<MethodHook> hooks, boolean[] changed) {
+        var enters = hooks.stream().filter(hook -> hook.enter().isPresent()).toList();
+        var exits = hooks.stream().filter(hook -> hook.exit().isPresent()).toList();
         var first = new boolean[] {true};
         return (builder, element) -> {
             if (first[0]) {
                 first[0] = false;
-                prepend(builder, className, hooks);
-                applied[0]++;
+                if (!enters.isEmpty()) {
+                    emit(builder, className, enters, true);
+                    changed[0] = true;
+                }
+            }
+            if (!exits.isEmpty() && element instanceof ReturnInstruction) {
+                emit(builder, className, exits, false);
+                changed[0] = true;
             }
             builder.with(element);
         };
     }
 
-    private static void prepend(CodeBuilder builder, String className, List<MethodHook> hooks) {
+    private static void emit(CodeBuilder builder, String className, List<MethodHook> hooks, boolean enter) {
         var start = builder.newLabel();
         var end = builder.newLabel();
         var handler = builder.newLabel();
@@ -74,7 +83,8 @@ final class HookInjector {
 
         builder.labelBinding(start);
         for (var hook : hooks) {
-            hook.enter().ifPresent(name -> {
+            var hookMethod = enter ? hook.enter() : hook.exit();
+            hookMethod.ifPresent(name -> {
                 builder.aload(0);
                 builder.invokestatic(ClassDesc.of(hook.hookClass().replace('/', '.')), name, type);
             });
