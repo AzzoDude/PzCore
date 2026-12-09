@@ -3,6 +3,7 @@ package zombie.fixture;
 public final class AgentTarget {
     public int calls;
     public int branch;
+    public String thrown;
     public static int staticCalls;
 
     public void render() {

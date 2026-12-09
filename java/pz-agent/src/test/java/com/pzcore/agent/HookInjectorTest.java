@@ -165,6 +165,85 @@ class HookInjectorTest {
         assertEquals(0, type.getField("calls").getInt(instance));
     }
 
+    @Test
+    void cancelSkipsOriginal() throws Exception {
+        var type = load(inject(hook(
+                "cancel", "(Lzombie/fixture/AgentTarget;)Z", "render", "()", "()V", false, MethodHook.Phase.ENTER)));
+
+        var proceed = type.getConstructor().newInstance();
+        type.getMethod("render").invoke(proceed);
+
+        var cancelled = type.getConstructor().newInstance();
+        type.getField("branch").setInt(cancelled, 1);
+        type.getMethod("render").invoke(cancelled);
+
+        assertEquals(1, type.getField("calls").getInt(proceed));
+        assertEquals(0, type.getField("calls").getInt(cancelled));
+    }
+
+    @Test
+    void cancelReturnsDefaultForNonVoidTarget() throws Exception {
+        var type = load(inject(hook(
+                "cancel", "(Lzombie/fixture/AgentTarget;)Z", "value", "()", "()I", false, MethodHook.Phase.ENTER)));
+
+        var instance = type.getConstructor().newInstance();
+        type.getField("calls").setInt(instance, 5);
+        type.getField("branch").setInt(instance, 1);
+
+        assertEquals(0, type.getMethod("value").invoke(instance));
+    }
+
+    @Test
+    void returnHookCanReplaceValue() throws Exception {
+        var type = load(inject(hook(
+                "returnValue",
+                "(Lzombie/fixture/AgentTarget;I)I",
+                "value",
+                "()",
+                "()I",
+                false,
+                MethodHook.Phase.EXIT)));
+        var instance = type.getConstructor().newInstance();
+        type.getField("calls").setInt(instance, 5);
+
+        assertEquals(10, type.getMethod("value").invoke(instance));
+    }
+
+    @Test
+    void thrownHookReceivesException() throws Exception {
+        var type = load(inject(hook(
+                "thrown",
+                "(Lzombie/fixture/AgentTarget;Ljava/lang/Throwable;)V",
+                "explode",
+                "()",
+                "()V",
+                false,
+                MethodHook.Phase.EXIT)));
+        var instance = type.getConstructor().newInstance();
+
+        assertThrows(
+                InvocationTargetException.class, () -> type.getMethod("explode").invoke(instance));
+
+        assertEquals("IllegalStateException", type.getField("thrown").get(instance));
+    }
+
+    @Test
+    void thrownHookSkipsNormalReturn() throws Exception {
+        var type = load(inject(hook(
+                "thrown",
+                "(Lzombie/fixture/AgentTarget;Ljava/lang/Throwable;)V",
+                "render",
+                "()",
+                "()V",
+                false,
+                MethodHook.Phase.EXIT)));
+        var instance = type.getConstructor().newInstance();
+
+        type.getMethod("render").invoke(instance);
+
+        assertEquals(null, type.getField("thrown").get(instance));
+    }
+
     private static MethodHook enter(String targetMethod, String params, String descriptor) {
         return hook("enter", INSTANCE_HOOK, targetMethod, params, descriptor, false, MethodHook.Phase.ENTER);
     }

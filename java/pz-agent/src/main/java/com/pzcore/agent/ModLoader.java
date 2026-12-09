@@ -109,8 +109,8 @@ final class ModLoader {
                 skip(jar, entryName, "hook class must be public");
                 continue;
             }
-            if (!isHookMethod(method)) {
-                skip(jar, entryName, name + " must be public static void");
+            if (!isHookMethod(method, hookName.phase())) {
+                skip(jar, entryName, name + " must be public static with a supported signature");
                 continue;
             }
             var resolved = resolve(hookClass, method, hookName, index);
@@ -156,6 +156,17 @@ final class ModLoader {
                             hookClass, hookMethod, hookDescriptor, targetMethods, targetParams, "", false, phase));
         }
         var match = findMethod(model, targetMethods, targetParams, false);
+        if (match == null && phase == MethodHook.Phase.EXIT) {
+            var stripped = HookDescriptors.paramsWithoutLast(targetParams);
+            if (!stripped.equals(targetParams)) {
+                var candidate = findMethod(model, targetMethods, stripped, false);
+                if (candidate != null
+                        && hasValidExtraParameter(
+                                hookDescriptor, candidate.methodType().stringValue())) {
+                    match = candidate;
+                }
+            }
+        }
         if (match == null) {
             PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: no instance method " + targetMethods
                     + targetParams + " on " + targetClass);
@@ -182,9 +193,18 @@ final class ModLoader {
             MethodHook.Phase phase,
             LazyIndex index) {
         var params = Descriptors.paramsOf(hookDescriptor);
-        var matches = index.get().find(targetMethods, params).stream()
-                .filter(GameApiIndex.TargetMethod::isStatic)
-                .toList();
+        var matches = staticMatches(targetMethods, params, index);
+        if (matches.isEmpty() && phase == MethodHook.Phase.EXIT) {
+            var stripped = HookDescriptors.paramsWithoutLast(params);
+            if (!stripped.equals(params)) {
+                var candidates = staticMatches(targetMethods, stripped, index);
+                if (candidates.size() == 1
+                        && hasValidExtraParameter(
+                                hookDescriptor, candidates.get(0).descriptor())) {
+                    matches = candidates;
+                }
+            }
+        }
         if (matches.size() != 1) {
             PzCoreAgent.log("mod " + hookClass + " " + hookMethod + " skipped: expected one static target for "
                     + targetMethods + params + " but found " + matches.size());
@@ -206,6 +226,23 @@ final class ModLoader {
                         target.descriptor(),
                         true,
                         phase));
+    }
+
+    private static List<GameApiIndex.TargetMethod> staticMatches(
+            List<String> targetMethods, String params, LazyIndex index) {
+        return index.get().find(targetMethods, params).stream()
+                .filter(GameApiIndex.TargetMethod::isStatic)
+                .toList();
+    }
+
+    private static boolean hasValidExtraParameter(String hookDescriptor, String targetDescriptor) {
+        var extra = HookDescriptors.lastParameter(Descriptors.paramsOf(hookDescriptor));
+        var targetReturn = HookDescriptors.returnType(targetDescriptor);
+        if (Descriptors.returnsVoid(hookDescriptor)) {
+            return extra.equals("Ljava/lang/Throwable;");
+        }
+        return extra.equals(targetReturn)
+                && HookDescriptors.returnType(hookDescriptor).equals(targetReturn);
     }
 
     private static List<String> targetMethods(HookName hookName) {
@@ -279,11 +316,13 @@ final class ModLoader {
         return null;
     }
 
-    private static boolean isHookMethod(MethodModel method) {
+    private static boolean isHookMethod(MethodModel method, MethodHook.Phase phase) {
         var flags = method.flags();
+        var descriptor = method.methodType().stringValue();
+        var cancels = phase == MethodHook.Phase.ENTER && descriptor.endsWith(")Z");
         return flags.has(AccessFlag.PUBLIC)
                 && flags.has(AccessFlag.STATIC)
-                && Descriptors.returnsVoid(method.methodType().stringValue());
+                && (Descriptors.returnsVoid(descriptor) || cancels || phase == MethodHook.Phase.EXIT);
     }
 
     private static void skip(Path jar, String name, String reason) {

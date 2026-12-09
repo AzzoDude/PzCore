@@ -15,6 +15,7 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import java.util.List;
+import java.util.function.Consumer;
 
 final class HookInjector {
     private static final ClassFile CLASS_FILE = ClassFile.of();
@@ -38,7 +39,7 @@ final class HookInjector {
                 builder.with(code);
                 return;
             }
-            builder.transformCode(code, injector(method, methodHooks, changed));
+            builder.transformCode(code, injector(className, method, methodHooks, changed));
         });
         var transformed = CLASS_FILE.transformClass(model, transform);
         return changed[0] ? transformed : null;
@@ -61,17 +62,19 @@ final class HookInjector {
                 .toList();
     }
 
-    private static CodeTransform injector(MethodModel method, List<MethodHook> hooks, boolean[] changed) {
+    private static CodeTransform injector(
+            String className, MethodModel method, List<MethodHook> hooks, boolean[] changed) {
         var enters = hooks.stream()
                 .filter(hook -> hook.phase() == MethodHook.Phase.ENTER)
                 .toList();
         var exits = hooks.stream()
                 .filter(hook -> hook.phase() == MethodHook.Phase.EXIT)
                 .toList();
-        return new Injector(method, enters, exits, changed);
+        return new Injector(className, method, enters, exits, changed);
     }
 
     private static final class Injector implements CodeTransform {
+        private final String className;
         private final MethodModel method;
         private final List<MethodHook> enters;
         private final List<MethodHook> exits;
@@ -84,9 +87,17 @@ final class HookInjector {
         private TypeKind[] paramKinds = new TypeKind[0];
         private TypeKind returnKind = TypeKind.VOID;
         private int returnSlot;
+        private String base;
+        private String returnDescriptor;
         private Label start;
 
-        Injector(MethodModel method, List<MethodHook> enters, List<MethodHook> exits, boolean[] changed) {
+        Injector(
+                String className,
+                MethodModel method,
+                List<MethodHook> enters,
+                List<MethodHook> exits,
+                boolean[] changed) {
+            this.className = className;
             this.method = method;
             this.enters = enters;
             this.exits = exits;
@@ -100,24 +111,41 @@ final class HookInjector {
                 changed[0] = true;
                 capture(builder);
                 start = builder.newBoundLabel();
-                emit(builder, enters, false);
+                emitEnters(builder);
             }
             if (element instanceof ReturnInstruction) {
-                emit(builder, exits, true);
+                emitOnReturn(builder);
             }
             builder.with(element);
         }
 
         @Override
         public void atEnd(CodeBuilder builder) {
-            if (!started || exits.isEmpty()) {
+            if (!started || exits.stream().allMatch(this::isReturn)) {
                 return;
             }
             var end = builder.newBoundLabel();
             var handler = builder.newBoundLabel();
             var throwable = builder.allocateLocal(TypeKind.REFERENCE);
             builder.storeLocal(TypeKind.REFERENCE, throwable);
-            emit(builder, exits, false);
+            for (var hook : exits) {
+                if (isReturn(hook)) {
+                    continue;
+                }
+                if (!validHook(hook)) {
+                    PzCoreAgent.log("hook " + hook.hookMethod() + " skipped: descriptor does not match target");
+                    continue;
+                }
+                if (isThrown(hook)) {
+                    guard(builder, () -> {
+                        loadReceiverAndArgs(builder);
+                        builder.loadLocal(TypeKind.REFERENCE, throwable);
+                        invoke(builder, hook);
+                    });
+                } else {
+                    emitHook(builder, hook);
+                }
+            }
             builder.loadLocal(TypeKind.REFERENCE, throwable);
             builder.athrow();
             builder.exceptionCatchAll(start, end, handler);
@@ -152,33 +180,118 @@ final class HookInjector {
             if (returnKind != TypeKind.VOID) {
                 returnSlot = builder.allocateLocal(returnKind);
             }
+            this.returnDescriptor = returnDescriptor;
+            base = HookDescriptors.baseParameters(className, method.methodType().stringValue(), !instance);
         }
 
-        private void emit(CodeBuilder builder, List<MethodHook> hooks, boolean returnValueOnStack) {
-            for (var hook : hooks) {
-                if (returnValueOnStack && returnKind != TypeKind.VOID) {
-                    builder.storeLocal(returnKind, returnSlot);
-                }
-                guard(builder, () -> {
-                    if (instance) {
-                        builder.loadLocal(TypeKind.REFERENCE, selfSlot);
-                    }
-                    for (var i = 0; i < paramSlots.length; i++) {
-                        builder.loadLocal(paramKinds[i], paramSlots[i]);
-                    }
-                    builder.invokestatic(
-                            ClassDesc.of(hook.hookClass().replace('/', '.')),
-                            hook.hookMethod(),
-                            MethodTypeDesc.ofDescriptor(hook.hookDescriptor()));
-                });
-                if (returnValueOnStack && returnKind != TypeKind.VOID) {
-                    builder.loadLocal(returnKind, returnSlot);
+        private void emitEnters(CodeBuilder builder) {
+            for (var hook : enters) {
+                if (hook.hookDescriptor().endsWith(")Z")) {
+                    var proceed = builder.newLabel();
+                    guard(builder, () -> invokeHook(builder, hook), b -> b.iconst_0());
+                    builder.ifeq(proceed);
+                    emitDefaultReturn(builder);
+                    builder.labelBinding(proceed);
+                } else {
+                    emitHook(builder, hook);
                 }
             }
+        }
+
+        private void emitHook(CodeBuilder builder, MethodHook hook) {
+            guard(builder, () -> invokeHook(builder, hook));
+        }
+
+        private void invokeHook(CodeBuilder builder, MethodHook hook) {
+            loadReceiverAndArgs(builder);
+            invoke(builder, hook);
+        }
+
+        private void loadReceiverAndArgs(CodeBuilder builder) {
+            if (instance) {
+                builder.loadLocal(TypeKind.REFERENCE, selfSlot);
+            }
+            for (var i = 0; i < paramSlots.length; i++) {
+                builder.loadLocal(paramKinds[i], paramSlots[i]);
+            }
+        }
+
+        private void invoke(CodeBuilder builder, MethodHook hook) {
+            builder.invokestatic(
+                    ClassDesc.of(hook.hookClass().replace('/', '.')),
+                    hook.hookMethod(),
+                    MethodTypeDesc.ofDescriptor(hook.hookDescriptor()));
+        }
+
+        private void emitDefaultReturn(CodeBuilder builder) {
+            switch (returnKind) {
+                case VOID -> {}
+                case REFERENCE -> builder.aconst_null();
+                case LONG -> builder.lconst_0();
+                case FLOAT -> builder.fconst_0();
+                case DOUBLE -> builder.dconst_0();
+                default -> builder.iconst_0();
+            }
+            builder.return_(returnKind);
+        }
+
+        private void emitOnReturn(CodeBuilder builder) {
+            if (exits.isEmpty()) {
+                return;
+            }
+            if (returnKind != TypeKind.VOID) {
+                builder.storeLocal(returnKind, returnSlot);
+            }
+            for (var hook : exits) {
+                if (isThrown(hook)) {
+                    continue;
+                }
+                if (!validHook(hook)) {
+                    PzCoreAgent.log("hook " + hook.hookMethod() + " skipped: descriptor does not match target");
+                    continue;
+                }
+                if (isReturn(hook)) {
+                    guard(builder, () -> {
+                        loadReceiverAndArgs(builder);
+                        builder.loadLocal(returnKind, returnSlot);
+                        invoke(builder, hook);
+                        builder.storeLocal(returnKind, returnSlot);
+                    });
+                } else {
+                    emitHook(builder, hook);
+                }
+            }
+            if (returnKind != TypeKind.VOID) {
+                builder.loadLocal(returnKind, returnSlot);
+            }
+        }
+
+        private boolean isReturn(MethodHook hook) {
+            return !Descriptors.returnsVoid(hook.hookDescriptor());
+        }
+
+        private boolean isThrown(MethodHook hook) {
+            return Descriptors.returnsVoid(hook.hookDescriptor())
+                    && hook.hookDescriptor().endsWith("Ljava/lang/Throwable;)V");
+        }
+
+        private boolean validHook(MethodHook hook) {
+            if (isReturn(hook)) {
+                return returnKind != TypeKind.VOID
+                        && hook.hookDescriptor().equals(HookDescriptors.returnHook(base, returnDescriptor));
+            }
+            if (isThrown(hook)) {
+                return hook.hookDescriptor().equals(HookDescriptors.thrown(base));
+            }
+            return true;
         }
     }
 
     private static void guard(CodeBuilder builder, Runnable call) {
+        guard(builder, call, b -> {});
+    }
+
+    private static void guard(CodeBuilder builder, Runnable call, Consumer<CodeBuilder> fallback) {
         var start = builder.newLabel();
         var end = builder.newLabel();
         var handler = builder.newLabel();
@@ -190,6 +303,7 @@ final class HookInjector {
         builder.goto_(after);
         builder.labelBinding(handler);
         builder.invokestatic(AGENT, "hookFailed", REPORT_FAILURE);
+        fallback.accept(builder);
         builder.labelBinding(after);
         builder.exceptionCatchAll(start, end, handler);
     }

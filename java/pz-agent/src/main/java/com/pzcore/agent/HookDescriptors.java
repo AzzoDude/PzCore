@@ -32,6 +32,37 @@ final class HookDescriptors {
         return targetDescriptor.substring(targetDescriptor.indexOf(')') + 1);
     }
 
+    static List<String> parameterTypes(String params) {
+        var types = new ArrayList<String>();
+        var index = 1;
+        while (params.charAt(index) != ')') {
+            var start = index;
+            while (params.charAt(index) == '[') {
+                index++;
+            }
+            if (params.charAt(index) == 'L') {
+                index = params.indexOf(';', index) + 1;
+            } else {
+                index++;
+            }
+            types.add(params.substring(start, index));
+        }
+        return types;
+    }
+
+    static String paramsWithoutLast(String params) {
+        var types = parameterTypes(params);
+        if (types.isEmpty()) {
+            return params;
+        }
+        return "(" + String.join("", types.subList(0, types.size() - 1)) + ")";
+    }
+
+    static String lastParameter(String params) {
+        var types = parameterTypes(params);
+        return types.isEmpty() ? "" : types.getLast();
+    }
+
     static List<TypeKind> parameterKinds(String descriptor) {
         var kinds = new ArrayList<TypeKind>();
         var index = 1;

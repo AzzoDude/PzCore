@@ -15,12 +15,24 @@ public final class ModHook {
         target.calls += 100;
     }
 
+    public static boolean cancel(AgentTarget target) {
+        return target.branch == 1;
+    }
+
     public static void explode(AgentTarget target) {
         throw new IllegalStateException("boom");
     }
 
     public static void withArgs(AgentTarget target, int value) {
         target.calls += value;
+    }
+
+    public static int returnValue(AgentTarget target, int value) {
+        return value * 2;
+    }
+
+    public static void thrown(AgentTarget target, Throwable thrown) {
+        target.thrown = thrown.getClass().getSimpleName();
     }
 
     public static void statik(int value) {

@@ -144,6 +144,20 @@ class ModLoaderTest {
     }
 
     @Test
+    void resolvesCancelReturnAndThrownHooks() throws IOException {
+        var jar = writeJar("com/pzcore/fixture/ReturnHooks.class");
+
+        var hooks = ModLoader.load(jar, ModLoaderTest::staticIndex).registry().hooksFor(TARGET);
+
+        assertEquals(3, hooks.size());
+        assertTrue(hooks.stream().anyMatch(hook -> hook.hookDescriptor().equals("(Lzombie/fixture/AgentTarget;)Z")));
+        assertTrue(hooks.stream().anyMatch(hook -> hook.hookDescriptor().equals("(Lzombie/fixture/AgentTarget;I)I")));
+        assertTrue(hooks.stream()
+                .anyMatch(
+                        hook -> hook.hookDescriptor().equals("(Lzombie/fixture/AgentTarget;Ljava/lang/Throwable;)V")));
+    }
+
+    @Test
     void loadsMultipleJarsFromDirectory() throws IOException {
         var mods = Files.createDirectories(temp.resolve("mods"));
         writeJar(mods.resolve("a.jar"), HOOKS + ".class");
