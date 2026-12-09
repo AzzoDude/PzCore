@@ -1,9 +1,9 @@
+import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApisExtension
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 plugins {
     java
-    id("com.diffplug.spotless") version "8.12.0"
-    id("de.thetaphi.forbiddenapis") version "3.11"
+    id("com.diffplug.spotless")
 }
 
 group = "com.pzcore"
@@ -40,13 +40,8 @@ spotless {
     }
 }
 
-forbiddenApis {
-    bundledSignatures = setOf("jdk-internal-25")
+extensions.configure<CheckForbiddenApisExtension> {
     signaturesFiles = files("forbiddenapis/agent-signatures.txt")
-}
-
-tasks.named("forbiddenApisTest") {
-    enabled = false
 }
 
 val agentJar = tasks.jar.flatMap { it.archiveFile }

@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  agent:
-    name: Agent
+  java:
+    name: Java
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,6 +20,6 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Build agent
-        working-directory: agent
+      - name: Build Java workspace
+        working-directory: java
         run: bash ./gradlew build --console=plain --configuration-cache
