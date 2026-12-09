@@ -1,0 +1,27 @@
+@defaultMessage The agent must never terminate the host JVM
+java.lang.System#exit(int)
+java.lang.Runtime#exit(int)
+java.lang.Runtime#halt(int)
+java.lang.Thread#stop()
+
+@defaultMessage SecurityManager is disabled in Java 25
+java.lang.System#setSecurityManager(java.lang.SecurityManager)
+java.lang.System#getSecurityManager()
+
+@defaultMessage Do not hijack the game console
+java.lang.System#setOut(java.io.PrintStream)
+java.lang.System#setErr(java.io.PrintStream)
+java.lang.System#setIn(java.io.InputStream)
+
+@defaultMessage Do not force a full GC from agent code
+java.lang.System#gc()
+java.lang.Runtime#gc()
+
+@defaultMessage Do not spawn external processes from agent code
+java.lang.Runtime#exec(java.lang.String)
+java.lang.Runtime#exec(java.lang.String, java.lang.String[])
+java.lang.Runtime#exec(java.lang.String, java.lang.String[], java.io.File)
+java.lang.Runtime#exec(java.lang.String[])
+java.lang.Runtime#exec(java.lang.String[], java.lang.String[])
+java.lang.Runtime#exec(java.lang.String[], java.lang.String[], java.io.File)
+java.lang.ProcessBuilder#start()
