@@ -16,7 +16,7 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
-final class ApiClosure {
+public final class ApiClosure {
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final Pattern TYPE = Pattern.compile("L([^;<>]+)");
     private static final int TARGET_VERSION = 25;
@@ -24,11 +24,11 @@ final class ApiClosure {
 
     private final Path gameJar;
 
-    ApiClosure(Path gameJar) {
+    public ApiClosure(Path gameJar) {
         this.gameJar = gameJar;
     }
 
-    Set<String> classes() throws IOException {
+    public Set<String> classes() throws IOException {
         try (var zip = new ZipFile(gameJar.toFile())) {
             var names = new ArrayList<String>();
             var scan = zip.entries();

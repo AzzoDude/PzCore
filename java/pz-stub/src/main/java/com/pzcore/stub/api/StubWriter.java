@@ -17,7 +17,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-final class StubWriter {
+public final class StubWriter {
     static final int FORMAT = 1;
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final int BUFFER_SIZE = 8192;
@@ -25,11 +25,11 @@ final class StubWriter {
 
     private final Path gameJar;
 
-    StubWriter(Path gameJar) {
+    public StubWriter(Path gameJar) {
         this.gameJar = gameJar;
     }
 
-    Summary write(Set<String> classNames, Path output) throws IOException {
+    public Summary write(Set<String> classNames, Path output) throws IOException {
         var sha256 = sha256(gameJar);
         var stubs = new TreeMap<String, byte[]>();
         var classMajor = 0;
@@ -123,5 +123,5 @@ final class StubWriter {
         }
     }
 
-    record Summary(int classes, long jarBytes, int classMajor, String sha256) {}
+    public record Summary(int classes, long jarBytes, int classMajor, String sha256) {}
 }

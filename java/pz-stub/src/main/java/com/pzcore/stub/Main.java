@@ -1,38 +1,115 @@
 package com.pzcore.stub;
 
+import com.pzcore.stub.api.ApiClosure;
+import com.pzcore.stub.api.StubWriter;
 import com.pzcore.stub.game.PzGameLocator;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Optional;
 
 public final class Main {
+    private static final String USAGE = """
+            Usage:
+              pzstub stub --output <jar> [--game-dir <path>]
+              pzstub find [--game-dir <path>]""";
+
     void main(String[] args) {
-        var installs = PzGameLocator.windows(gameDirOverride(args)).findAll();
-        if (installs.isEmpty()) {
-            System.err.println("Project Zomboid was not found.");
-            System.err.println("Pass --game-dir <path> or set PZ_GAME_DIR.");
-            System.exit(1);
-            return;
-        }
-        installs.forEach(System.out::println);
+        System.exit(run(args));
     }
 
-    private static Path gameDirOverride(String[] args) {
-        for (var i = 0; i < args.length - 1; i++) {
-            if (args[i].equals("--game-dir")) {
-                return path(args[i + 1]);
-            }
+    static int run(String[] args) {
+        try {
+            return execute(args);
+        } catch (IOException e) {
+            System.err.println("Failed: " + e.getMessage());
+            return 1;
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            return 2;
+        }
+    }
+
+    private static int execute(String[] args) throws IOException {
+        if (args.length > 0 && args[0].equals("find")) {
+            return find(args);
+        }
+        return stub(args);
+    }
+
+    private static int stub(String[] args) throws IOException {
+        var output = option(args, "--output").map(Main::path).orElse(null);
+        if (output == null) {
+            System.err.println(USAGE);
+            return 2;
+        }
+
+        var installs = PzGameLocator.windows(gameDir(args)).findAll();
+        if (installs.isEmpty()) {
+            return missing();
+        }
+        if (installs.size() > 1) {
+            System.err.println("Multiple Project Zomboid installs found:");
+            installs.forEach(install -> System.err.println("  " + install));
+            System.err.println("Pass --game-dir <path> to choose one.");
+            return 2;
+        }
+
+        var gameJar = installs.getFirst().resolve("projectzomboid.jar");
+        var closure = new ApiClosure(gameJar).classes();
+        var parent = output.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        var summary = new StubWriter(gameJar).write(closure, output);
+
+        System.out.println("stub: " + output.toAbsolutePath());
+        System.out.println("classes: " + summary.classes());
+        System.out.println("size: " + summary.jarBytes() + " bytes");
+        System.out.println("class major: " + summary.classMajor());
+        System.out.println("game sha256: " + summary.sha256());
+        return 0;
+    }
+
+    private static int find(String[] args) {
+        var installs = PzGameLocator.windows(gameDir(args)).findAll();
+        if (installs.isEmpty()) {
+            return missing();
+        }
+        installs.forEach(System.out::println);
+        return 0;
+    }
+
+    private static int missing() {
+        System.err.println("Project Zomboid was not found.");
+        System.err.println("Pass --game-dir <path> or set PZ_GAME_DIR.");
+        return 1;
+    }
+
+    private static Path gameDir(String[] args) {
+        var option = option(args, "--game-dir");
+        if (option.isPresent()) {
+            return path(option.get());
         }
         var env = System.getenv("PZ_GAME_DIR");
         return env == null || env.isBlank() ? null : path(env);
     }
 
+    private static Optional<String> option(String[] args, String name) {
+        for (var i = 0; i < args.length - 1; i++) {
+            if (args[i].equals(name)) {
+                return Optional.of(args[i + 1]);
+            }
+        }
+        return Optional.empty();
+    }
+
     private static Path path(String value) {
         try {
             return Path.of(value);
-        } catch (InvalidPathException _) {
-            System.err.println("Invalid game directory: " + value);
-            System.exit(2);
-            return null;
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException("Invalid path: " + value, e);
         }
     }
 }

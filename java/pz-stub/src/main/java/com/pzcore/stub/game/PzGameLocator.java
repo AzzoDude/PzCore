@@ -38,7 +38,10 @@ public final class PzGameLocator {
 
     public List<Path> findAll() {
         var found = new LinkedHashMap<String, Path>();
-        add(found, override);
+        if (override != null) {
+            add(found, override);
+            return List.copyOf(found.values());
+        }
         steamRoots()
                 .forEach(root ->
                         SteamLibrary.libraries(root).forEach(library -> add(found, SteamLibrary.gameDir(library))));

@@ -61,8 +61,11 @@ class PzGameLocatorTest {
 
     @Test
     void prefersExplicitOverride() throws IOException {
+        var steam = Files.createDirectories(temp.resolve("Steam"));
+        writeGame(steam, "ProjectZomboid");
         var game = writeGame(temp.resolve("Custom"), "ProjectZomboid");
-        var locator = new PzGameLocator((key, name) -> Optional.empty(), game, List.of(), temp.resolve("ProgramData"));
+        var locator = new PzGameLocator(
+                (key, name) -> Optional.of(steam.toString()), game, List.of(), temp.resolve("ProgramData"));
 
         assertEquals(List.of(game), locator.findAll());
     }
