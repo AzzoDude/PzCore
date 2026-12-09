@@ -11,12 +11,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class PzCoreTransformerTest {
     private static final String TARGET = "com/pzcore/fixture/TestTarget";
     private static final ClassLoader LOADER = PzCoreTransformerTest.class.getClassLoader();
-    private static final MethodHook HOOK = new MethodHook("render", "()V");
+    private static final MethodHook HOOK =
+            new MethodHook("com/pzcore/fixture/ModHook", "render", "()V", Optional.empty(), Optional.empty());
 
     @Test
     void skipsNullInputs() {

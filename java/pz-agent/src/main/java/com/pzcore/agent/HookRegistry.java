@@ -19,6 +19,10 @@ final class HookRegistry {
         return hooksByClass.isEmpty();
     }
 
+    int size() {
+        return hooksByClass.size();
+    }
+
     List<MethodHook> hooksFor(String className) {
         return hooksByClass.getOrDefault(className, List.of());
     }

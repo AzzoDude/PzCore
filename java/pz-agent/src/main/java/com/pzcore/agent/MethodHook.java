@@ -1,3 +1,6 @@
 package com.pzcore.agent;
 
-record MethodHook(String methodName, String descriptor) {}
+import java.util.Optional;
+
+record MethodHook(
+        String hookClass, String methodName, String descriptor, Optional<String> enter, Optional<String> exit) {}

@@ -1,6 +1,8 @@
 package com.pzcore.agent;
 
 import java.lang.instrument.Instrumentation;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -17,6 +19,7 @@ public final class PzCoreAgent {
     private static final String PREFIX = "[PzAgent] ";
     private static final int SUPPORTED_JAVA_VERSION = 25;
     private static final String ENABLED_PROPERTY = "pzcore.agent.enabled";
+    private static final String MODS_PROPERTY = "pzcore.mods";
     private static final int MAX_ARGS_LENGTH = 256;
 
     private enum State {
@@ -62,7 +65,23 @@ public final class PzCoreAgent {
         if (inst == null) {
             return;
         }
-        inst.addTransformer(new PzCoreTransformer(HookRegistry.EMPTY, inst), true);
+        var registry = ModLoader.load(modsDir());
+        inst.addTransformer(new PzCoreTransformer(registry, inst), true);
+        if (!registry.isEmpty()) {
+            log("hooks: " + registry.size() + " target classes");
+        }
+    }
+
+    private static Path modsDir() {
+        var value = System.getProperty(MODS_PROPERTY);
+        if (value == null || value.isBlank()) {
+            return Path.of(System.getProperty("user.home"), "Zomboid", "PzCore", "mods");
+        }
+        try {
+            return Path.of(value);
+        } catch (InvalidPathException _) {
+            return null;
+        }
     }
 
     private static Outcome evaluate(String args) {
