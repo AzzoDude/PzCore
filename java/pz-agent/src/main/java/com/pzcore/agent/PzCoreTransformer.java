@@ -5,7 +5,6 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -16,14 +15,20 @@ final class PzCoreTransformer implements ClassFileTransformer {
             List.of("java/", "javax/", "jdk/", "sun/", "com/sun/", "com/pzcore/agent/");
     private static final ClassFile CLASS_FILE = ClassFile.of();
 
-    private final Set<String> allowedClasses;
+    private final HookRegistry registry;
     private final Instrumentation instrumentation;
+    private final TransformStats stats;
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean disabled = new AtomicBoolean();
 
-    PzCoreTransformer(Set<String> allowedClasses, Instrumentation instrumentation) {
-        this.allowedClasses = Set.copyOf(allowedClasses);
+    PzCoreTransformer(HookRegistry registry, Instrumentation instrumentation) {
+        this(registry, instrumentation, new TransformStats());
+    }
+
+    PzCoreTransformer(HookRegistry registry, Instrumentation instrumentation, TransformStats stats) {
+        this.registry = registry;
         this.instrumentation = instrumentation;
+        this.stats = stats;
     }
 
     @Override
@@ -34,16 +39,23 @@ final class PzCoreTransformer implements ClassFileTransformer {
             Class<?> classBeingRedefined,
             ProtectionDomain protectionDomain,
             byte[] classfileBuffer) {
+        stats.callback();
         if (disabled.get() || className == null || loader == null || classfileBuffer == null) {
             return null;
         }
 
-        if (isDenied(className) || !allowedClasses.contains(className)) {
+        if (registry.isEmpty() || isDenied(className)) {
             return null;
         }
 
+        if (registry.hooksFor(className).isEmpty()) {
+            return null;
+        }
+        stats.nameHit();
+
         try {
             CLASS_FILE.parse(classfileBuffer);
+            stats.parse();
             return null;
         } catch (Throwable t) {
             recordFailure(className, t);
@@ -59,6 +71,10 @@ final class PzCoreTransformer implements ClassFileTransformer {
         return failures.get();
     }
 
+    TransformStats.Snapshot stats() {
+        return stats.snapshot();
+    }
+
     private static boolean isDenied(String className) {
         for (var prefix : DENIED_PREFIXES) {
             if (className.startsWith(prefix)) {
@@ -69,6 +85,7 @@ final class PzCoreTransformer implements ClassFileTransformer {
     }
 
     private void recordFailure(String className, Throwable throwable) {
+        stats.failure();
         var count = failures.incrementAndGet();
         if (count <= MAX_FAILURES) {
             PzCoreAgent.log("transformation failed for " + className + ": "

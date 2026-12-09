@@ -1,7 +1,6 @@
 package com.pzcore.agent;
 
 import java.lang.instrument.Instrumentation;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -63,7 +62,7 @@ public final class PzCoreAgent {
         if (inst == null) {
             return;
         }
-        inst.addTransformer(new PzCoreTransformer(Set.of(), inst), true);
+        inst.addTransformer(new PzCoreTransformer(HookRegistry.EMPTY, inst), true);
     }
 
     private static Outcome evaluate(String args) {
