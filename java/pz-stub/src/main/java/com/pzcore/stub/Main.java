@@ -64,11 +64,15 @@ public final class Main {
         }
         var summary = new StubWriter(gameJar).write(closure, output);
 
-        System.out.println("stub: " + output.toAbsolutePath());
-        System.out.println("classes: " + summary.classes());
-        System.out.println("size: " + summary.jarBytes() + " bytes");
-        System.out.println("class major: " + summary.classMajor());
-        System.out.println("game sha256: " + summary.sha256());
+        System.out.printf(
+                """
+                stub: %s
+                classes: %d
+                size: %d bytes
+                class major: %d
+                game sha256: %s
+                """,
+                output.toAbsolutePath(), summary.classes(), summary.jarBytes(), summary.classMajor(), summary.sha256());
         return 0;
     }
 
