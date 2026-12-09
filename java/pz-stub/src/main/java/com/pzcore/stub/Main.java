@@ -1,5 +1,6 @@
 package com.pzcore.stub;
 
+import com.pzcore.stub.game.PzGameLocator;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 

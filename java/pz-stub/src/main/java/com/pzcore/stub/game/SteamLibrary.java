@@ -1,4 +1,4 @@
-package com.pzcore.stub;
+package com.pzcore.stub.game;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

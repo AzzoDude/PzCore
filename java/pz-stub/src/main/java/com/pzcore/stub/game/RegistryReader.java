@@ -1,4 +1,4 @@
-package com.pzcore.stub;
+package com.pzcore.stub.game;
 
 import java.util.Optional;
 

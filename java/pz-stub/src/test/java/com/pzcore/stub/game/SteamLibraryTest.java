@@ -1,4 +1,4 @@
-package com.pzcore.stub;
+package com.pzcore.stub.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

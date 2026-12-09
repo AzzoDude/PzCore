@@ -1,4 +1,4 @@
-package com.pzcore.stub;
+package com.pzcore.stub.game;
 
 /** Unescapes quoted values read from Steam VDF/ACF files and the GOG Galaxy JSON config. */
 final class Escapes {

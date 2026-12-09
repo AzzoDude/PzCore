@@ -13,6 +13,8 @@ repository   = "https://github.com/AzzoDude/pzcore"
 readme       = "README.md"
 
 [workspace.dependencies]
+pzcore-security = { path = "crates/pzcore-security" }
+
 bevy_app   = "0.20.1"
 bevy_ecs   = "0.20.1"
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
