@@ -1,6 +1,5 @@
 package com.pzcore.agent;
 
-import java.lang.classfile.ClassFile;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
@@ -13,7 +12,6 @@ final class PzCoreTransformer implements ClassFileTransformer {
 
     private static final List<String> DENIED_PREFIXES =
             List.of("java/", "javax/", "jdk/", "sun/", "com/sun/", "com/pzcore/agent/");
-    private static final ClassFile CLASS_FILE = ClassFile.of();
 
     private final HookRegistry registry;
     private final Instrumentation instrumentation;
@@ -48,15 +46,19 @@ final class PzCoreTransformer implements ClassFileTransformer {
             return null;
         }
 
-        if (registry.hooksFor(className).isEmpty()) {
+        var hooks = registry.hooksFor(className);
+        if (hooks.isEmpty()) {
             return null;
         }
         stats.nameHit();
 
         try {
-            CLASS_FILE.parse(classfileBuffer);
+            var transformed = HookInjector.inject(className, classfileBuffer, hooks);
             stats.parse();
-            return null;
+            if (transformed != null) {
+                stats.injection();
+            }
+            return transformed;
         } catch (Throwable t) {
             recordFailure(className, t);
             return null;

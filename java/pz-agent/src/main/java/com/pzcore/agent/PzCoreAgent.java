@@ -3,6 +3,7 @@ package com.pzcore.agent;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -21,6 +22,7 @@ public final class PzCoreAgent {
     private static final String ENABLED_PROPERTY = "pzcore.agent.enabled";
     private static final String MODS_PROPERTY = "pzcore.mods";
     private static final int MAX_ARGS_LENGTH = 256;
+    private static final int MAX_HOOK_FAILURES = 5;
 
     private enum State {
         NEW,
@@ -32,6 +34,7 @@ public final class PzCoreAgent {
     private record Outcome(State state, String message) {}
 
     private static final AtomicReference<State> STATE = new AtomicReference<>(State.NEW);
+    private static final AtomicInteger HOOK_FAILURES = new AtomicInteger();
 
     private PzCoreAgent() {}
 
@@ -66,7 +69,7 @@ public final class PzCoreAgent {
             return;
         }
         var registry = ModLoader.load(modsDir());
-        inst.addTransformer(new PzCoreTransformer(registry, inst), true);
+        inst.addTransformer(new PzCoreTransformer(registry, inst), false);
         if (!registry.isEmpty()) {
             log("hooks: " + registry.size() + " target classes");
         }
@@ -145,6 +148,16 @@ public final class PzCoreAgent {
     static void log(String message) {
         try {
             System.err.println(PREFIX + message);
+        } catch (Throwable _) {
+        }
+    }
+
+    public static void hookFailed(Throwable throwable) {
+        try {
+            var count = HOOK_FAILURES.incrementAndGet();
+            if (count <= MAX_HOOK_FAILURES) {
+                log("hook failed: " + throwable.getClass().getName());
+            }
         } catch (Throwable _) {
         }
     }
