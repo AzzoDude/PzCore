@@ -3,8 +3,11 @@ package com.pzcore.agent;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.jar.JarFile;
 
 /**
  * JVM agent entry point for PzCore.
@@ -35,6 +38,7 @@ public final class PzCoreAgent {
 
     private static final AtomicReference<State> STATE = new AtomicReference<>(State.NEW);
     private static final AtomicInteger HOOK_FAILURES = new AtomicInteger();
+    private static final List<JarFile> MOD_JARS = new ArrayList<>();
 
     private PzCoreAgent() {}
 
@@ -68,10 +72,29 @@ public final class PzCoreAgent {
         if (inst == null) {
             return;
         }
-        var registry = ModLoader.load(modsDir());
-        inst.addTransformer(new PzCoreTransformer(registry, inst), false);
-        if (!registry.isEmpty()) {
-            log("hooks: " + registry.size() + " target classes");
+        var mods = ModLoader.load(modsDir());
+        appendModJars(inst, mods.jars());
+        var transformer = new PzCoreTransformer(mods.registry(), inst);
+        inst.addTransformer(transformer, false);
+        if (TransformStats.isEnabled()) {
+            Runtime.getRuntime()
+                    .addShutdownHook(new Thread(() -> log("stats: " + transformer.stats()), "pzcore-stats"));
+        }
+        if (!mods.registry().isEmpty()) {
+            log("hooks: " + mods.registry().size() + " target classes");
+        }
+    }
+
+    private static void appendModJars(Instrumentation inst, List<Path> jars) {
+        for (var jar : jars) {
+            try {
+                var file = new JarFile(jar.toFile());
+                inst.appendToSystemClassLoaderSearch(file);
+                MOD_JARS.add(file);
+            } catch (Throwable t) {
+                log("mod " + jar.getFileName() + " not appended: "
+                        + t.getClass().getName());
+            }
         }
     }
 

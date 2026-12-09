@@ -21,6 +21,10 @@ final class TransformStats {
         this.enabled = enabled;
     }
 
+    static boolean isEnabled() {
+        return ENABLED;
+    }
+
     void callback() {
         if (enabled) {
             callbacks.incrementAndGet();

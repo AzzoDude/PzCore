@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 
@@ -28,42 +29,61 @@ final class ModLoader {
 
     private ModLoader() {}
 
-    static HookRegistry load(Path path) {
+    static LoadedMods load(Path path) {
+        return load(path, HookTargets.ALLOWED);
+    }
+
+    static LoadedMods load(Path path, Set<String> allowedTargets) {
         if (path == null) {
-            return HookRegistry.EMPTY;
+            return LoadedMods.EMPTY;
         }
         var hooks = new HashMap<String, List<MethodHook>>();
+        var jars = new ArrayList<Path>();
         try {
             if (Files.isDirectory(path)) {
                 try (var stream = Files.list(path)) {
                     stream.filter(file -> file.getFileName().toString().endsWith(".jar"))
                             .sorted()
-                            .forEach(jar -> loadJar(jar, hooks));
+                            .forEach(jar -> {
+                                if (loadJar(jar, hooks, allowedTargets)) {
+                                    jars.add(jar);
+                                }
+                            });
                 }
-            } else if (Files.isRegularFile(path)) {
-                loadJar(path, hooks);
+            } else if (Files.isRegularFile(path) && loadJar(path, hooks, allowedTargets)) {
+                jars.add(path);
             }
         } catch (IOException e) {
             PzCoreAgent.log("mod scan failed: " + e.getClass().getName());
         }
-        return hooks.isEmpty() ? HookRegistry.EMPTY : new HookRegistry(hooks);
+        var registry = hooks.isEmpty() ? HookRegistry.EMPTY : new HookRegistry(hooks);
+        return new LoadedMods(registry, List.copyOf(jars));
     }
 
-    private static void loadJar(Path jar, Map<String, List<MethodHook>> hooks) {
+    private static boolean loadJar(Path jar, Map<String, List<MethodHook>> hooks, Set<String> allowedTargets) {
+        var loaded = new int[1];
         try (var file = new JarFile(jar.toFile())) {
             var manifest = file.getManifest();
             if (manifest == null || !isFormat(manifest.getMainAttributes().getValue(FORMAT_KEY))) {
-                return;
+                return false;
             }
-            manifest.getEntries().forEach((name, section) -> loadSection(file, jar, name, section, hooks));
+            manifest.getEntries()
+                    .forEach((name, section) -> loadSection(file, jar, name, section, hooks, allowedTargets, loaded));
         } catch (IOException e) {
             PzCoreAgent.log(
                     "mod " + jar.getFileName() + " failed: " + e.getClass().getName());
         }
+        return loaded[0] > 0;
     }
 
     private static void loadSection(
-            JarFile file, Path jar, String name, Attributes section, Map<String, List<MethodHook>> hooks) {
+            JarFile file,
+            Path jar,
+            String name,
+            Attributes section,
+            Map<String, List<MethodHook>> hooks,
+            Set<String> allowedTargets,
+            int[] loaded) {
         try {
             var target = section.getValue(TARGET_KEY);
             var method = section.getValue(METHOD_KEY);
@@ -85,6 +105,10 @@ final class ModLoader {
             }
             if (enter.isEmpty() && exit.isEmpty()) {
                 skip(jar, name, "missing enter or exit");
+                return;
+            }
+            if (!allowedTargets.contains(HookTargets.key(target, method, descriptor))) {
+                skip(jar, name, "target not allowed");
                 return;
             }
             if (!name.endsWith(".class")) {
@@ -121,6 +145,7 @@ final class ModLoader {
             var hook = new MethodHook(
                     name.substring(0, name.length() - ".class".length()), method, descriptor, enter, exit);
             hooks.computeIfAbsent(target, key -> new ArrayList<>()).add(hook);
+            loaded[0]++;
         } catch (Throwable t) {
             skip(jar, name, t.getClass().getName());
         }
@@ -152,5 +177,9 @@ final class ModLoader {
 
     private static void skip(Path jar, String name, String reason) {
         PzCoreAgent.log("mod " + jar.getFileName() + " " + name + " skipped: " + reason);
+    }
+
+    record LoadedMods(HookRegistry registry, List<Path> jars) {
+        static final LoadedMods EMPTY = new LoadedMods(HookRegistry.EMPTY, List.of());
     }
 }

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 class PzCoreAgentTest {
     private static final int JAVA_25_MAJOR_VERSION = 69;
     private static final String AGENT_CLASS = "com.pzcore.agent.PzCoreAgent";
+    private static final String MODS_ARG = "-Dpzcore.mods=" + Path.of("build", "empty-mods");
 
     @Test
     void runsOnJava25() {
@@ -70,7 +71,7 @@ class PzCoreAgentTest {
 
     @Test
     void startsOnJava25() throws Exception {
-        Process process = new ProcessBuilder(javaBinary().toString(), "-javaagent:" + agentJar(), "-version")
+        Process process = new ProcessBuilder(javaBinary().toString(), MODS_ARG, "-javaagent:" + agentJar(), "-version")
                 .redirectErrorStream(true)
                 .start();
 
@@ -84,7 +85,11 @@ class PzCoreAgentTest {
     @Test
     void killSwitchDisablesAgent() throws Exception {
         Process process = new ProcessBuilder(
-                        javaBinary().toString(), "-Dpzcore.agent.enabled=false", "-javaagent:" + agentJar(), "-version")
+                        javaBinary().toString(),
+                        MODS_ARG,
+                        "-Dpzcore.agent.enabled=false",
+                        "-javaagent:" + agentJar(),
+                        "-version")
                 .redirectErrorStream(true)
                 .start();
 
@@ -99,7 +104,7 @@ class PzCoreAgentTest {
     @Test
     void agentArgsKillSwitchDisablesAgent() throws Exception {
         Process process = new ProcessBuilder(
-                        javaBinary().toString(), "-javaagent:" + agentJar() + "=enabled=false", "-version")
+                        javaBinary().toString(), MODS_ARG, "-javaagent:" + agentJar() + "=enabled=false", "-version")
                 .redirectErrorStream(true)
                 .start();
 
@@ -114,7 +119,10 @@ class PzCoreAgentTest {
     @Test
     void malformedAgentArgsDoNotPreventStartup() throws Exception {
         Process process = new ProcessBuilder(
-                        javaBinary().toString(), "-javaagent:" + agentJar() + "=%%%,,,enabled,===", "-version")
+                        javaBinary().toString(),
+                        MODS_ARG,
+                        "-javaagent:" + agentJar() + "=%%%,,,enabled,===",
+                        "-version")
                 .redirectErrorStream(true)
                 .start();
 
