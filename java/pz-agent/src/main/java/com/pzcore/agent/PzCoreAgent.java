@@ -12,7 +12,7 @@ import java.util.jar.JarFile;
 /**
  * JVM agent entry point for PzCore.
  *
- * <p>Loaded through {@code -javaagent:pzcore-agent.jar} (premain) or the attach API
+ * <p>Loaded through {@code -javaagent:pz-agent.jar} (premain) or the attach API
  * (agentmain). A guarded transformer is registered, but no game classes are changed yet.
  *
  * <p>This agent supports Java 25 only. It is compiled for Java 25 bytecode, so older

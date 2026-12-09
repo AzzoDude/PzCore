@@ -19,10 +19,6 @@ function Write-Ok([string]$Message) {
     Write-Host "   ok    $Message" -ForegroundColor Green
 }
 
-function Write-Warn([string]$Message) {
-    Write-Host "   warn  $Message" -ForegroundColor Yellow
-}
-
 function Test-GameDir([string]$Dir) {
     if (-not $Dir) { return $false }
     $Jar = Join-Path $Dir 'projectzomboid.jar'
@@ -39,8 +35,8 @@ function Test-GameDir([string]$Dir) {
 function Find-AgentJar {
     if ($AgentJar) { return $AgentJar }
     $Candidates = @(
-        (Join-Path $PSScriptRoot 'pzcore-agent.jar'),
-        (Join-Path $Root 'java\pz-agent\build\libs\pzcore-agent.jar')
+        (Join-Path $PSScriptRoot 'pz-agent.jar'),
+        (Join-Path $Root 'java\pz-agent\build\libs\pz-agent.jar')
     )
     foreach ($Candidate in $Candidates) {
         if (Test-Path -LiteralPath $Candidate) { return $Candidate }
@@ -56,19 +52,6 @@ function Test-Writable([string]$Path) {
     } catch {
         return $false
     }
-}
-
-function New-PzCoreShortcut([string]$Game) {
-    $Cmd = Join-Path $PSScriptRoot 'PzCore.cmd'
-    $Link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PzCore.lnk'
-    $Shell = New-Object -ComObject WScript.Shell
-    $Shortcut = $Shell.CreateShortcut($Link)
-    $Shortcut.TargetPath = $Cmd
-    $Shortcut.WorkingDirectory = $PSScriptRoot
-    $Shortcut.IconLocation = "$Game\ProjectZomboid64.exe,0"
-    $Shortcut.Description = 'Launch Project Zomboid with PzCore'
-    $Shortcut.Save()
-    return $Link
 }
 
 try {
@@ -87,11 +70,11 @@ try {
     Write-Step 'Installing the agent'
     $Source = Find-AgentJar
     if (-not $Source -or -not (Test-Path -LiteralPath $Source)) {
-        throw 'pzcore-agent.jar not found. Pass -AgentJar or build it first.'
+        throw 'pz-agent.jar not found. Pass -AgentJar or build it first.'
     }
     New-Item -ItemType Directory -Force -Path $PzCoreHome | Out-Null
     New-Item -ItemType Directory -Force -Path $ModsDir | Out-Null
-    $InstalledAgent = Join-Path $PzCoreHome 'pzcore-agent.jar'
+    $InstalledAgent = Join-Path $PzCoreHome 'pz-agent.jar'
     Copy-Item -LiteralPath $Source -Destination $InstalledAgent -Force
     Write-Ok $InstalledAgent
     Write-Ok "mods: $ModsDir"
@@ -108,7 +91,9 @@ try {
         }
         $Launch = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
         $VmArgs = @($Launch.vmArgs) | Where-Object {
-            -not ($_ -like '-javaagent:*pzcore-agent.jar') -and -not ($_ -like '-Dpzcore.mods=*')
+            -not ($_ -like '-javaagent:*pz-agent.jar') -and
+            -not ($_ -like '-javaagent:*pzcore-agent.jar') -and
+            -not ($_ -like '-Dpzcore.mods=*')
         }
         $VmArgs += "-javaagent:$InstalledAgent"
         $VmArgs += "-Dpzcore.mods=$ModsDir"
@@ -116,9 +101,10 @@ try {
         $Text = $Launch | ConvertTo-Json -Depth 10
         [System.IO.File]::WriteAllText($Config, $Text, (New-Object System.Text.UTF8Encoding($false)))
         Write-Ok "$Config (backup: $Backup)"
+        $OldAgent = Join-Path $PzCoreHome 'pzcore-agent.jar'
+        if (Test-Path -LiteralPath $OldAgent) { Remove-Item -LiteralPath $OldAgent -Force }
     } else {
-        Write-Warn "No write access to $Config, creating a desktop shortcut instead"
-        Write-Ok (New-PzCoreShortcut $GameDir)
+        throw "No write access to $Config. Run setup as administrator."
     }
 
     Write-Step 'Verifying with the game runtime'

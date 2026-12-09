@@ -75,7 +75,7 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 tasks.jar {
-    archiveFileName = "pzcore-agent.jar"
+    archiveFileName = "pz-agent.jar"
     duplicatesStrategy = DuplicatesStrategy.FAIL
     manifest {
         attributes(

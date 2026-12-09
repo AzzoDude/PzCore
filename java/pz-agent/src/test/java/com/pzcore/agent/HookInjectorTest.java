@@ -97,6 +97,20 @@ class HookInjectorTest {
         assertEquals(1, type.getField("calls").getInt(instance));
     }
 
+    @Test
+    void brokenHookDoesNotSuppressOtherHooks() throws Exception {
+        var transformed = HookInjector.inject(
+                TARGET,
+                readClass(TARGET + ".class"),
+                List.of(hook("render", "()V", "explode"), hook("render", "()V", "enter")));
+
+        var type = load(transformed);
+        var instance = type.getConstructor().newInstance();
+
+        assertDoesNotThrow(() -> type.getMethod("render").invoke(instance));
+        assertEquals(11, type.getField("calls").getInt(instance));
+    }
+
     private static byte[] inject(MethodHook hook) throws IOException {
         var transformed = HookInjector.inject(TARGET, readClass(TARGET + ".class"), List.of(hook));
         assertNotNull(transformed);

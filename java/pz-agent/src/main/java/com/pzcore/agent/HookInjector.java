@@ -75,20 +75,24 @@ final class HookInjector {
     }
 
     private static void emit(CodeBuilder builder, String className, List<MethodHook> hooks, boolean enter) {
+        var type = MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of(className.replace('/', '.')));
+        for (var hook : hooks) {
+            var hookMethod = enter ? hook.enter() : hook.exit();
+            hookMethod.ifPresent(name -> guard(builder, () -> {
+                builder.aload(0);
+                builder.invokestatic(ClassDesc.of(hook.hookClass().replace('/', '.')), name, type);
+            }));
+        }
+    }
+
+    private static void guard(CodeBuilder builder, Runnable call) {
         var start = builder.newLabel();
         var end = builder.newLabel();
         var handler = builder.newLabel();
         var after = builder.newLabel();
-        var type = MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of(className.replace('/', '.')));
 
         builder.labelBinding(start);
-        for (var hook : hooks) {
-            var hookMethod = enter ? hook.enter() : hook.exit();
-            hookMethod.ifPresent(name -> {
-                builder.aload(0);
-                builder.invokestatic(ClassDesc.of(hook.hookClass().replace('/', '.')), name, type);
-            });
-        }
+        call.run();
         builder.labelBinding(end);
         builder.goto_(after);
         builder.labelBinding(handler);
