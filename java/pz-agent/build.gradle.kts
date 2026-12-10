@@ -3,8 +3,8 @@ import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApisExtension
 plugins {
     java
     alias(libs.plugins.spotless)
-    alias(libs.plugins.jmh)
     alias(libs.plugins.errorprone)
+    alias(libs.plugins.jmh)
 }
 
 group = "com.pzcore"

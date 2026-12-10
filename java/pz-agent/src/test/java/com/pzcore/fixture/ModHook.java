@@ -19,6 +19,7 @@ public final class ModHook {
         return target.branch == 1;
     }
 
+    @SuppressWarnings("DoNotCallSuggester") // fixture: hook that always fails, exercised via injection
     public static void explode(AgentTarget target) {
         throw new IllegalStateException("boom");
     }

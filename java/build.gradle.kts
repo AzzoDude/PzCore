@@ -1,5 +1,6 @@
 import com.diffplug.gradle.spotless.SpotlessExtension
 import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApis
+import net.ltgt.gradle.errorprone.errorprone
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
@@ -17,6 +18,10 @@ subprojects {
             options.release = 25
             options.encoding = "UTF-8"
             options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+            if (name == "compileJmhJava") {
+                // JMH generated benchmark harness code uses Thread.yield() intentionally.
+                options.errorprone.disable("ThreadPriorityCheck")
+            }
         }
 
         tasks.withType<AbstractArchiveTask>().configureEach {

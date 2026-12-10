@@ -43,6 +43,7 @@ public final class AgentTarget {
         }
     }
 
+    @SuppressWarnings("DoNotCallSuggester") // fixture: exercised via reflection to test thrown-exit hooks
     public void explode() {
         throw new IllegalStateException("boom");
     }
