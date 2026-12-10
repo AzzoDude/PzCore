@@ -53,15 +53,14 @@ public final class HookInjector {
         // without their code being parsed; the transform then only visits matched bodies.
         // Matching is recomputed there (header checks only, no allocation when nothing hits)
         // instead of caching per-method lists in a map.
-        var transform = ClassTransform.transformingMethods(
-                method -> hasMatching(prepared, method),
-                (builder, element) -> {
+        var transform =
+                ClassTransform.transformingMethods(method -> hasMatching(prepared, method), (builder, element) -> {
                     if (!(element instanceof CodeModel code)) {
                         builder.with(element);
                         return;
                     }
                     var method = code.parent().orElse(null);
-                    var methodHooks = method == null ? List.of() : matching(prepared, method);
+                    var methodHooks = method == null ? List.<PreparedHook>of() : matching(prepared, method);
                     if (methodHooks.isEmpty()) {
                         builder.with(code);
                         return;
@@ -91,7 +90,8 @@ public final class HookInjector {
                 params = descriptor.substring(0, descriptor.indexOf(')') + 1);
             }
             if (target.targetParams().equals(params)
-                    && (target.targetDescriptor().isEmpty() || target.targetDescriptor().equals(descriptor))) {
+                    && (target.targetDescriptor().isEmpty()
+                            || target.targetDescriptor().equals(descriptor))) {
                 return true;
             }
         }
@@ -118,7 +118,8 @@ public final class HookInjector {
                 params = descriptor.substring(0, descriptor.indexOf(')') + 1);
             }
             if (target.targetParams().equals(params)
-                    && (target.targetDescriptor().isEmpty() || target.targetDescriptor().equals(descriptor))) {
+                    && (target.targetDescriptor().isEmpty()
+                            || target.targetDescriptor().equals(descriptor))) {
                 if (result == null) {
                     result = new ArrayList<>();
                 }
@@ -313,14 +314,7 @@ public final class HookInjector {
                 }
             }
             return new CapturedLocals(
-                    instance,
-                    selfSlot,
-                    paramSlots,
-                    paramKinds,
-                    returnKind,
-                    returnSlot,
-                    List.copyOf(enters),
-                    List.copyOf(exits));
+                    instance, selfSlot, paramSlots, paramKinds, returnKind, returnSlot, enters, exits);
         }
 
         private HookCall hookCall(

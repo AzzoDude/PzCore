@@ -6,9 +6,12 @@ import com.pzcore.agent.method.MethodSignature;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
 import java.lang.reflect.AccessFlag;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -23,6 +26,7 @@ final class HookResolver {
 
     private final ClassModelSource models;
     private final Supplier<GameApiIndex> indexSupplier;
+    private final Map<String, Optional<ClassModel>> modelCache = new HashMap<>();
     private GameApiIndex index;
 
     HookResolver(ClassModelSource models, Supplier<GameApiIndex> indexSupplier) {
@@ -58,7 +62,7 @@ final class HookResolver {
             return new Resolution.Skipped("target must be a zombie/ class");
         }
         var targetParams = signature.paramsAfterFirst();
-        var model = models.load(targetClass);
+        var model = loadModel(targetClass);
         if (model.isEmpty()) {
             // Target class not loaded yet: bind by name/params and let the injector match later.
             return new Resolution.Resolved(targetClass, candidate.hook(targetMethods, targetParams, "", false));
@@ -126,7 +130,7 @@ final class HookResolver {
         var current = targetClass;
         var seen = new HashSet<String>();
         while (current != null && seen.add(current)) {
-            var model = models.load(current);
+            var model = loadModel(current);
             if (model.isEmpty()) {
                 return null;
             }
@@ -145,6 +149,11 @@ final class HookResolver {
         return index().find(targetMethods, params).stream()
                 .filter(GameApiIndex.TargetMethod::isStatic)
                 .toList();
+    }
+
+    /** Class models by internal name, loaded (or found missing) once per resolve run. */
+    private Optional<ClassModel> loadModel(String internalName) {
+        return modelCache.computeIfAbsent(internalName, models::load);
     }
 
     private GameApiIndex index() {
