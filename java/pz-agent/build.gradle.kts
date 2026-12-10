@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.jmh)
 }
 
-group = "com.pzcore"
+group = "com.chaoswarehq"
 version = "0.1.0"
 
 repositories {

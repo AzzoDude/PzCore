@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.errorprone)
 }
 
-group = "com.pzcore"
+group = "com.chaoswarehq"
 version = "0.1.0"
 
 repositories {
@@ -31,7 +31,7 @@ gradlePlugin {
     vcsUrl.set("https://github.com/AzzoDude/PzCore")
     plugins {
         create("pzStub") {
-            id = "com.pzcore.stub"
+            id = "com.chaoswarehq.pz-stub"
             displayName = "PzCore zombie stub harvester"
             description =
                 "Generates zombie.jar API stubs from a local Project Zomboid install for compile-time use in the IDE"
@@ -47,7 +47,7 @@ tasks.jar {
             "Implementation-Title" to "pzstub",
             "Implementation-Version" to project.version,
             "Implementation-Vendor" to "PzCore",
-            "Automatic-Module-Name" to "com.pzcore.stub",
+            "Automatic-Module-Name" to "com.chaoswarehq.stub",
         )
     }
 }

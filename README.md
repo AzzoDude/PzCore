@@ -34,7 +34,7 @@ classes are available in your IDE after a sync + build:
 ```kotlin
 plugins {
     java
-    id("com.pzcore.stub") version "0.1.0" // publish mavenLocal from this repo, or includeBuild
+    id("com.chaoswarehq.pz-stub") version "0.1.0" // publish mavenLocal from this repo, or includeBuild
 }
 
 pzStub {
