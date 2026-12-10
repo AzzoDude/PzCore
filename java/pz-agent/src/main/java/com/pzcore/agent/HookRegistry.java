@@ -35,6 +35,10 @@ final class HookRegistry {
         return hooksByClass.getOrDefault(className, List.of());
     }
 
+    Map<String, List<MethodHook>> all() {
+        return hooksByClass;
+    }
+
     private static List<MethodHook> normalize(List<MethodHook> hooks) {
         var unique = new LinkedHashMap<String, MethodHook>();
         hooks.stream()
