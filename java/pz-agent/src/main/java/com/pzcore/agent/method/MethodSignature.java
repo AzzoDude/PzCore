@@ -31,6 +31,14 @@ public record MethodSignature(MethodTypeDesc type, List<String> parameterTypes) 
         return new MethodSignature(type, null);
     }
 
+    /**
+     * Parameter list substring of a valid descriptor, e.g. {@code "(I)"} for {@code "(I)V"}.
+     * Fast path for callers that only need the parameter string and must not pay for parsing.
+     */
+    public static String paramsOf(String descriptor) {
+        return descriptor.substring(0, descriptor.indexOf(')') + 1);
+    }
+
     public String descriptor() {
         return type.descriptorString();
     }

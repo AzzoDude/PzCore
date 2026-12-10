@@ -185,9 +185,7 @@ final class HookResolver {
             if (!methodNames.contains(method.methodName().stringValue())) {
                 continue;
             }
-            if (!MethodSignature.parse(method.methodType().stringValue())
-                    .params()
-                    .equals(params)) {
+            if (!MethodSignature.paramsOf(method.methodType().stringValue()).equals(params)) {
                 continue;
             }
             if (method.flags().has(AccessFlag.STATIC) != isStatic) {

@@ -160,24 +160,29 @@ final class HookDiscovery {
         skipped.add(new LoadedMods.Skipped(jar, hookClass, hookMethod, descriptor, reason));
     }
 
+    /** Single pass for both needles, which share the {@code onE} prefix. */
     private static boolean mightDeclareHook(byte[] bytes) {
-        return contains(bytes, ON_ENTER) || contains(bytes, ON_EXIT);
-    }
-
-    private static boolean contains(byte[] bytes, byte[] needle) {
-        for (var i = 0; i <= bytes.length - needle.length; i++) {
-            var match = true;
-            for (var j = 0; j < needle.length; j++) {
-                if (bytes[i + j] != needle[j]) {
-                    match = false;
-                    break;
-                }
+        for (var i = 0; i + 2 < bytes.length; i++) {
+            if (bytes[i] != 'o' || bytes[i + 1] != 'n' || bytes[i + 2] != 'E') {
+                continue;
             }
-            if (match) {
+            if (matchesAt(bytes, i, ON_ENTER) || matchesAt(bytes, i, ON_EXIT)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean matchesAt(byte[] bytes, int offset, byte[] needle) {
+        if (offset + needle.length > bytes.length) {
+            return false;
+        }
+        for (var j = 0; j < needle.length; j++) {
+            if (bytes[offset + j] != needle[j]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static HookName parseHookName(String name) {

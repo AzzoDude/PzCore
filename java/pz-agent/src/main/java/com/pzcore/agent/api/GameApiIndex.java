@@ -186,7 +186,7 @@ public final class GameApiIndex {
                 targets.add(new TargetMethod(
                         className,
                         methodName,
-                        MethodSignature.parse(descriptor).params(),
+                        MethodSignature.paramsOf(descriptor),
                         descriptor,
                         method.flags().has(AccessFlag.STATIC)));
             }

@@ -79,7 +79,6 @@ public final class HookInjector {
         }
         var isStatic = method.flags().has(AccessFlag.STATIC);
         String descriptor = null;
-        String params = null;
         for (var hook : prepared) {
             var target = hook.hook();
             if (!target.targetMethods().contains(name) || target.targetStatic() != isStatic) {
@@ -87,9 +86,8 @@ public final class HookInjector {
             }
             if (descriptor == null) {
                 descriptor = method.methodType().stringValue();
-                params = descriptor.substring(0, descriptor.indexOf(')') + 1);
             }
-            if (target.targetParams().equals(params)
+            if (descriptor.startsWith(target.targetParams())
                     && (target.targetDescriptor().isEmpty()
                             || target.targetDescriptor().equals(descriptor))) {
                 return true;
@@ -106,7 +104,6 @@ public final class HookInjector {
         }
         var isStatic = method.flags().has(AccessFlag.STATIC);
         String descriptor = null;
-        String params = null;
         List<PreparedHook> result = null;
         for (var hook : prepared) {
             var target = hook.hook();
@@ -115,9 +112,8 @@ public final class HookInjector {
             }
             if (descriptor == null) {
                 descriptor = method.methodType().stringValue();
-                params = descriptor.substring(0, descriptor.indexOf(')') + 1);
             }
-            if (target.targetParams().equals(params)
+            if (descriptor.startsWith(target.targetParams())
                     && (target.targetDescriptor().isEmpty()
                             || target.targetDescriptor().equals(descriptor))) {
                 if (result == null) {
