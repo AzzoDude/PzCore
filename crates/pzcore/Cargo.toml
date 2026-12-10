@@ -8,10 +8,9 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 
-[lib]
-name = "pzcore"
-path = "src/lib.rs"
-crate-type = ["cdylib"]
+[[bin]]
+name = "PzCore"
+path = "src/main.rs"
 
 [features]
 b42 = []

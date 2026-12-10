@@ -9,20 +9,24 @@ import java.util.Optional;
  *
  * <p>All descriptor inspection goes through {@link MethodTypeDesc} here instead of ad-hoc
  * substring parsing, so the parameter/return manipulations exist in exactly one place.
+ * Parameter types are derived once at construction and reused by every accessor.
  */
-public record MethodSignature(MethodTypeDesc type) {
+public record MethodSignature(MethodTypeDesc type, List<String> parameterTypes) {
     public MethodSignature {
         if (type == null) {
             throw new IllegalArgumentException("type is required");
         }
+        parameterTypes = parameterTypes == null
+                ? type.parameterList().stream().map(desc -> desc.descriptorString()).toList()
+                : List.copyOf(parameterTypes);
     }
 
     public static MethodSignature parse(String descriptor) {
-        return new MethodSignature(MethodTypeDesc.ofDescriptor(descriptor));
+        return new MethodSignature(MethodTypeDesc.ofDescriptor(descriptor), null);
     }
 
     public static MethodSignature of(MethodTypeDesc type) {
-        return new MethodSignature(type);
+        return new MethodSignature(type, null);
     }
 
     public String descriptor() {
@@ -31,42 +35,32 @@ public record MethodSignature(MethodTypeDesc type) {
 
     /** Parameter list including parentheses, e.g. {@code (I)} or {@code ()}. */
     public String params() {
-        return "(" + String.join("", parameterTypes()) + ")";
-    }
-
-    /** Descriptor of each parameter type, in declaration order. */
-    public List<String> parameterTypes() {
-        return type.parameterList().stream()
-                .map(desc -> desc.descriptorString())
-                .toList();
+        return "(" + String.join("", parameterTypes) + ")";
     }
 
     public Optional<String> firstParameterType() {
-        var parameters = parameterTypes();
-        return parameters.isEmpty() ? Optional.empty() : Optional.of(parameters.getFirst());
+        return parameterTypes.isEmpty() ? Optional.empty() : Optional.of(parameterTypes.getFirst());
     }
 
     public Optional<String> lastParameterType() {
-        var parameters = parameterTypes();
-        return parameters.isEmpty() ? Optional.empty() : Optional.of(parameters.getLast());
+        return parameterTypes.isEmpty() ? Optional.empty() : Optional.of(parameterTypes.getLast());
     }
 
-    /** Parameter list with the first parameter removed. Requires at least one parameter. */
+    /** Parameter list with the first parameter removed; unchanged when there are no parameters. */
     public String paramsAfterFirst() {
-        var parameters = parameterTypes();
-        if (parameters.isEmpty()) {
+        if (parameterTypes.isEmpty()) {
             return params();
         }
-        return "(" + String.join("", parameters.subList(1, parameters.size())) + ")";
+        return "(" + String.join("", parameterTypes.subList(1, parameterTypes.size())) + ")";
     }
 
-    /** Parameter list with the last parameter removed; unchanged when there are no parameters. */
-    public String paramsWithoutLast() {
-        var parameters = parameterTypes();
-        if (parameters.isEmpty()) {
-            return params();
+    /** This signature without its last parameter (return type unchanged); {@code this} when empty. */
+    public MethodSignature withoutLastParameter() {
+        if (parameterTypes.isEmpty()) {
+            return this;
         }
-        return "(" + String.join("", parameters.subList(0, parameters.size() - 1)) + ")";
+        var kept = parameterTypes.subList(0, parameterTypes.size() - 1);
+        return withParameters(String.join("", kept), returnType());
     }
 
     public String returnType() {
@@ -78,15 +72,15 @@ public record MethodSignature(MethodTypeDesc type) {
     }
 
     public MethodSignature prependParameter(String parameterDescriptor) {
-        return withParameters(parameterDescriptor + String.join("", parameterTypes()), returnType());
+        return withParameters(parameterDescriptor + String.join("", parameterTypes), returnType());
     }
 
     public MethodSignature appendParameter(String parameterDescriptor) {
-        return withParameters(String.join("", parameterTypes()) + parameterDescriptor, returnType());
+        return withParameters(String.join("", parameterTypes) + parameterDescriptor, returnType());
     }
 
     public MethodSignature withReturn(String returnDescriptor) {
-        return withParameters(String.join("", parameterTypes()), returnDescriptor);
+        return withParameters(String.join("", parameterTypes), returnDescriptor);
     }
 
     private MethodSignature withParameters(String innerParams, String returnDescriptor) {
