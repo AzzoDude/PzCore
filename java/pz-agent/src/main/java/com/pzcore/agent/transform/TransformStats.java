@@ -1,9 +1,9 @@
-package com.pzcore.agent;
+package com.pzcore.agent.transform;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-final class TransformStats {
-    static final String ENABLED_PROPERTY = "pzcore.stats";
+public final class TransformStats {
+    public static final String ENABLED_PROPERTY = "pzcore.stats";
     private static final boolean ENABLED = Boolean.getBoolean(ENABLED_PROPERTY);
 
     private final boolean enabled;
@@ -13,15 +13,15 @@ final class TransformStats {
     private final AtomicLong injections = new AtomicLong();
     private final AtomicLong failures = new AtomicLong();
 
-    TransformStats() {
+    public TransformStats() {
         this(ENABLED);
     }
 
-    TransformStats(boolean enabled) {
+    public TransformStats(boolean enabled) {
         this.enabled = enabled;
     }
 
-    static boolean isEnabled() {
+    public static boolean isEnabled() {
         return ENABLED;
     }
 
@@ -59,5 +59,5 @@ final class TransformStats {
         return new Snapshot(callbacks.get(), nameHits.get(), parses.get(), injections.get(), failures.get());
     }
 
-    record Snapshot(long callbacks, long nameHits, long parses, long injections, long failures) {}
+    public record Snapshot(long callbacks, long nameHits, long parses, long injections, long failures) {}
 }

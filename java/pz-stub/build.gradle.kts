@@ -1,5 +1,3 @@
-import org.gradle.api.tasks.bundling.AbstractArchiveTask
-
 plugins {
     application
     id("com.diffplug.spotless")
@@ -41,17 +39,6 @@ spotless {
         trimTrailingWhitespace()
         endWithNewline()
     }
-}
-
-tasks.withType<JavaCompile>().configureEach {
-    options.release = 25
-    options.encoding = "UTF-8"
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
-}
-
-tasks.withType<AbstractArchiveTask>().configureEach {
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
 }
 
 tasks.jar {

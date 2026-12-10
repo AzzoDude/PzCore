@@ -7,29 +7,38 @@ import java.lang.classfile.MethodTransform;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.HexFormat;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
+/**
+ * Writes code-free stubs for a set of game classes: members and signatures are kept, method
+ * bodies are dropped. The output jar carries a manifest describing the game jar it was
+ * generated from, so {@link #isCurrent(Path)} can detect stale stubs. Instances are
+ * immutable and reusable; a {@link GameJar}-backed instance borrows the jar (the caller
+ * closes it), a path-backed instance opens one per operation.
+ */
 public final class StubWriter {
     static final int FORMAT = 1;
     static final String SCOPE = "signature-closure";
+
     private static final ClassFile CLASS_FILE = ClassFile.of();
-    private static final int BUFFER_SIZE = 8192;
     private static final String MANIFEST_ENTRY = "META-INF/MANIFEST.MF";
 
-    private final Path gameJar;
-    private String gameSha256;
+    private final Path path;
+    private final GameJar shared;
 
     public StubWriter(Path gameJar) {
-        this.gameJar = gameJar;
+        this.path = Objects.requireNonNull(gameJar);
+        this.shared = null;
+    }
+
+    public StubWriter(GameJar gameJar) {
+        this.path = null;
+        this.shared = Objects.requireNonNull(gameJar);
     }
 
     public boolean isCurrent(Path output) throws IOException {
@@ -49,39 +58,34 @@ public final class StubWriter {
     }
 
     public Summary write(Set<String> classNames, Path output) throws IOException {
-        var sha256 = sha256();
+        var jar = shared != null ? shared : GameJar.open(path);
+        try {
+            return writeWith(jar, classNames, output);
+        } finally {
+            if (shared == null) {
+                jar.close();
+            }
+        }
+    }
+
+    private Summary writeWith(GameJar gameJar, Set<String> classNames, Path output) throws IOException {
+        var sha256 = gameJar.sha256();
         var stubs = new TreeMap<String, byte[]>();
         var classMajor = 0;
 
-        try (var zip = new ZipFile(gameJar.toFile())) {
-            var names = new ArrayList<String>();
-            var scan = zip.entries();
-            while (scan.hasMoreElements()) {
-                names.add(scan.nextElement().getName());
+        for (var name : classNames) {
+            var original = gameJar.read(name);
+            if (original.isEmpty()) {
+                continue;
             }
-            var entries = ApiClosure.effectiveEntries(names);
-            for (var name : classNames) {
-                var entryName = entries.get(name);
-                if (entryName == null) {
-                    continue;
-                }
-                var entry = zip.getEntry(entryName);
-                if (entry == null) {
-                    continue;
-                }
-                byte[] original;
-                try (var in = zip.getInputStream(entry)) {
-                    original = in.readAllBytes();
-                }
-                var model = CLASS_FILE.parse(original);
-                classMajor = Math.max(classMajor, model.majorVersion());
-                stubs.put(
-                        name,
-                        CLASS_FILE.transformClass(
-                                model,
-                                ClassTransform.transformingMethods(
-                                        MethodTransform.dropping(element -> element instanceof CodeAttribute))));
-            }
+            var model = CLASS_FILE.parse(original.get());
+            classMajor = Math.max(classMajor, model.majorVersion());
+            stubs.put(
+                    name,
+                    CLASS_FILE.transformClass(
+                            model,
+                            ClassTransform.transformingMethods(
+                                    MethodTransform.dropping(element -> element instanceof CodeAttribute))));
         }
 
         var manifest = new StubManifest()
@@ -109,6 +113,10 @@ public final class StubWriter {
         return new Summary(stubs.size(), Files.size(output), classMajor, sha256);
     }
 
+    private String sha256() throws IOException {
+        return shared != null ? shared.sha256() : GameJar.sha256(path);
+    }
+
     private static void writeEntry(ZipOutputStream jar, String name, byte[] bytes) throws IOException {
         var entry = new ZipEntry(name);
         entry.setTime(0);
@@ -120,33 +128,6 @@ public final class StubWriter {
     private static String createdBy() {
         var version = StubWriter.class.getPackage().getImplementationVersion();
         return version == null ? "pzstub" : "pzstub " + version;
-    }
-
-    private String sha256() throws IOException {
-        if (gameSha256 == null) {
-            gameSha256 = sha256(gameJar);
-        }
-        return gameSha256;
-    }
-
-    private static String sha256(Path file) throws IOException {
-        var digest = digest();
-        try (var in = Files.newInputStream(file)) {
-            var buffer = new byte[BUFFER_SIZE];
-            int read;
-            while ((read = in.read(buffer)) >= 0) {
-                digest.update(buffer, 0, read);
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static MessageDigest digest() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     public record Summary(int classes, long jarBytes, int classMajor, String sha256) {}

@@ -1,5 +1,8 @@
-package com.pzcore.agent;
+package com.pzcore.agent.transform;
 
+import com.pzcore.agent.AgentLogger;
+import com.pzcore.agent.hooks.HookRegistry;
+import com.pzcore.agent.hooks.MethodHook;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -63,7 +66,8 @@ public class TransformerBenchmark {
     }
 
     private static PzCoreTransformer transformer(HookRegistry registry) {
-        return new PzCoreTransformer(registry, null, new TransformStats(false));
+        AgentLogger logger = message -> {};
+        return new PzCoreTransformer(registry, new HookInjector(logger), new TransformStats(false), logger, self -> {});
     }
 
     private static HookRegistry registry(int count) {

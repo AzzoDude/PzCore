@@ -1,4 +1,4 @@
-package com.pzcore.agent;
+package com.pzcore.agent.hooks;
 
 import java.util.Comparator;
 import java.util.HashMap;
@@ -6,8 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-final class HookRegistry {
-    static final HookRegistry EMPTY = new HookRegistry(Map.of());
+/** Immutable index of hooks by target class, sorted by {@code ORDER} and de-duplicated. */
+public final class HookRegistry {
+    public static final HookRegistry EMPTY = new HookRegistry(Map.of());
 
     private static final Comparator<MethodHook> ORDER = Comparator.comparingInt(MethodHook::order)
             .thenComparing(MethodHook::hookClass)
@@ -17,25 +18,25 @@ final class HookRegistry {
 
     private final Map<String, List<MethodHook>> hooksByClass;
 
-    HookRegistry(Map<String, List<MethodHook>> hooksByClass) {
+    public HookRegistry(Map<String, List<MethodHook>> hooksByClass) {
         var copy = new HashMap<String, List<MethodHook>>();
         hooksByClass.forEach((className, hooks) -> copy.put(className, normalize(hooks)));
         this.hooksByClass = Map.copyOf(copy);
     }
 
-    boolean isEmpty() {
+    public boolean isEmpty() {
         return hooksByClass.isEmpty();
     }
 
-    int size() {
+    public int size() {
         return hooksByClass.size();
     }
 
-    List<MethodHook> hooksFor(String className) {
+    public List<MethodHook> hooksFor(String className) {
         return hooksByClass.getOrDefault(className, List.of());
     }
 
-    Map<String, List<MethodHook>> all() {
+    public Map<String, List<MethodHook>> all() {
         return hooksByClass;
     }
 

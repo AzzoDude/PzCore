@@ -1,5 +1,6 @@
-package com.pzcore.agent;
+package com.pzcore.agent.transform;
 
+import com.pzcore.agent.hooks.MethodHook;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -81,7 +82,7 @@ public class InjectedCallBenchmark {
     private static Call load(List<MethodHook> hooks) throws Exception {
         var targetBytes = readClass(TARGET + ".class");
         if (!hooks.isEmpty()) {
-            var transformed = HookInjector.inject(TARGET, targetBytes, hooks);
+            var transformed = new HookInjector(message -> {}).inject(TARGET, targetBytes, hooks);
             if (transformed == null) {
                 throw new IllegalStateException("no injection for " + hooks);
             }

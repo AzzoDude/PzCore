@@ -1,6 +1,7 @@
 package com.pzcore.stub;
 
 import com.pzcore.stub.api.ApiClosure;
+import com.pzcore.stub.api.GameJar;
 import com.pzcore.stub.api.StubWriter;
 import com.pzcore.stub.game.PzGameLocator;
 import java.io.IOException;
@@ -57,28 +58,34 @@ public final class Main {
         }
 
         var gameJar = installs.getFirst().resolve("projectzomboid.jar");
-        var writer = new StubWriter(gameJar);
-        if (writer.isCurrent(output)) {
-            System.out.println("up to date: " + output.toAbsolutePath());
+        try (var jar = GameJar.open(gameJar)) {
+            var writer = new StubWriter(jar);
+            if (writer.isCurrent(output)) {
+                System.out.println("up to date: " + output.toAbsolutePath());
+                return 0;
+            }
+            var closure = new ApiClosure(jar).classes();
+            var parent = output.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            var summary = writer.write(closure, output);
+
+            System.out.printf(
+                    """
+                    stub: %s
+                    classes: %d
+                    size: %d bytes
+                    class major: %d
+                    game sha256: %s
+                    """,
+                    output.toAbsolutePath(),
+                    summary.classes(),
+                    summary.jarBytes(),
+                    summary.classMajor(),
+                    summary.sha256());
             return 0;
         }
-        var closure = new ApiClosure(gameJar).classes();
-        var parent = output.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        var summary = new StubWriter(gameJar).write(closure, output);
-
-        System.out.printf(
-                """
-                stub: %s
-                classes: %d
-                size: %d bytes
-                class major: %d
-                game sha256: %s
-                """,
-                output.toAbsolutePath(), summary.classes(), summary.jarBytes(), summary.classMajor(), summary.sha256());
-        return 0;
     }
 
     private static int find(String[] args) {

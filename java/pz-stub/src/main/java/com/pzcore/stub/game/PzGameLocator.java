@@ -8,28 +8,31 @@ import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipFile;
 
+/**
+ * Finds Project Zomboid installs by asking each {@link GameLibrarySource} for candidate
+ * directories and keeping those that really contain the game. An explicit override wins and
+ * short-circuits discovery.
+ */
 public final class PzGameLocator {
     private static final String GAME_JAR = "projectzomboid.jar";
     private static final String GAME_MARKER = "zombie/gameStates/MainScreenState.class";
-    private static final List<RegistryKey> STEAM_KEYS = List.of(
-            new RegistryKey("HKCU\\Software\\Valve\\Steam", "SteamPath"),
-            new RegistryKey("HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"),
-            new RegistryKey("HKLM\\SOFTWARE\\Valve\\Steam", "InstallPath"));
 
-    private final RegistryReader registry;
     private final Path override;
-    private final List<Path> fallbackRoots;
-    private final Path programData;
+    private final List<GameLibrarySource> sources;
 
     public PzGameLocator(RegistryReader registry, Path override) {
         this(registry, override, SteamLibrary.defaultRoots(), defaultProgramData());
     }
 
     PzGameLocator(RegistryReader registry, Path override, List<Path> fallbackRoots, Path programData) {
-        this.registry = registry;
+        this(
+                override,
+                List.of(new SteamLibrarySource(registry, fallbackRoots), new GogLibrarySource(registry, programData)));
+    }
+
+    PzGameLocator(Path override, List<GameLibrarySource> sources) {
         this.override = override;
-        this.fallbackRoots = List.copyOf(fallbackRoots);
-        this.programData = programData;
+        this.sources = List.copyOf(sources);
     }
 
     public static PzGameLocator windows(Path override) {
@@ -42,10 +45,7 @@ public final class PzGameLocator {
             add(found, override);
             return List.copyOf(found.values());
         }
-        steamRoots()
-                .forEach(root ->
-                        SteamLibrary.libraries(root).forEach(library -> add(found, SteamLibrary.gameDir(library))));
-        GogLibrary.gameDirs(registry, programData).forEach(dir -> add(found, dir));
+        sources.forEach(source -> source.gameDirs().forEach(dir -> add(found, dir)));
         return List.copyOf(found.values());
     }
 
@@ -68,35 +68,11 @@ public final class PzGameLocator {
         if (!isGame(candidate)) {
             return;
         }
-        var real = normalize(candidate);
+        var real = PathValues.canonical(candidate);
         found.putIfAbsent(real.toString(), real);
-    }
-
-    private List<Path> steamRoots() {
-        var roots = new LinkedHashMap<String, Path>();
-        STEAM_KEYS.forEach(key -> registry.read(key.key(), key.name()).ifPresent(value -> addRoot(roots, value)));
-        fallbackRoots.forEach(fallback -> addRoot(roots, fallback.toString()));
-        return List.copyOf(roots.values());
-    }
-
-    private static void addRoot(Map<String, Path> roots, String value) {
-        PathValues.parse(value).filter(Files::isDirectory).ifPresent(path -> {
-            var real = normalize(path);
-            roots.putIfAbsent(real.toString(), real);
-        });
-    }
-
-    private static Path normalize(Path path) {
-        try {
-            return path.toRealPath();
-        } catch (IOException _) {
-            return path.toAbsolutePath().normalize();
-        }
     }
 
     private static Path defaultProgramData() {
         return PathValues.parse(System.getenv("ProgramData")).orElse(null);
     }
-
-    private record RegistryKey(String key, String name) {}
 }

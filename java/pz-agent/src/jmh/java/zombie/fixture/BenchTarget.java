@@ -1,6 +1,6 @@
 package zombie.fixture;
 
-import com.pzcore.agent.InjectedCallBenchmark;
+import com.pzcore.agent.transform.InjectedCallBenchmark;
 
 public final class BenchTarget implements InjectedCallBenchmark.Call {
     public int value;

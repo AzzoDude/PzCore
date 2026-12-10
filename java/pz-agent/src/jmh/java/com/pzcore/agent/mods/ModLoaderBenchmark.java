@@ -1,4 +1,4 @@
-package com.pzcore.agent;
+package com.pzcore.agent.mods;
 
 import java.io.IOException;
 import java.io.InputStream;

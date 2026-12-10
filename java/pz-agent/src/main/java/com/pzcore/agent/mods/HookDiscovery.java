@@ -1,0 +1,168 @@
+package com.pzcore.agent.mods;
+
+import com.pzcore.agent.hooks.MethodHook;
+import com.pzcore.agent.method.MethodSignature;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.reflect.AccessFlag;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.jar.JarFile;
+
+/**
+ * Scans one mod jar and extracts hook candidates: public static methods named
+ * {@code onEnter*}/{@code onExit*} (bare {@code onEnter}/{@code onExit} target the lifecycle
+ * methods of the same name). Anything rejected here is reported as a
+ * {@link LoadedMods.Skipped} diagnostic, not logged.
+ */
+final class HookDiscovery {
+    private static final ClassFile CLASS_FILE = ClassFile.of();
+    private static final int MAX_CLASS_BYTES = 1 << 20;
+    private static final String CLASS_SUFFIX = ".class";
+
+    private HookDiscovery() {}
+
+    /** A hook-shaped method found in a mod jar, not yet bound to a target. */
+    record Candidate(
+            Path jar,
+            String hookClass,
+            String hookMethod,
+            String hookDescriptor,
+            MethodHook.Phase phase,
+            String remainder,
+            int order) {}
+
+    private record HookName(MethodHook.Phase phase, String remainder) {}
+
+    static List<Candidate> discover(Path jar, List<LoadedMods.Skipped> skipped) {
+        var candidates = new ArrayList<Candidate>();
+        try (var file = new JarFile(jar.toFile())) {
+            var entries = file.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                var name = entry.getName();
+                if (!name.endsWith(CLASS_SUFFIX) || name.equals("module-info.class") || name.startsWith("META-INF/")) {
+                    continue;
+                }
+                var hookClass = name.substring(0, name.length() - CLASS_SUFFIX.length());
+                if (entry.getSize() > MAX_CLASS_BYTES) {
+                    skipped.add(new LoadedMods.Skipped(jar, hookClass, "", "", "class too large"));
+                    continue;
+                }
+                byte[] bytes;
+                try (var in = file.getInputStream(entry)) {
+                    bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
+                }
+                if (bytes.length > MAX_CLASS_BYTES) {
+                    skipped.add(new LoadedMods.Skipped(jar, hookClass, "", "", "class too large"));
+                    continue;
+                }
+                if (!mightDeclareHook(bytes)) {
+                    continue;
+                }
+                discoverClass(jar, hookClass, bytes, candidates, skipped);
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            skipped.add(new LoadedMods.Skipped(jar, "", "", "", e.getClass().getName()));
+        }
+        return candidates;
+    }
+
+    private static void discoverClass(
+            Path jar, String hookClass, byte[] bytes, List<Candidate> candidates, List<LoadedMods.Skipped> skipped) {
+        ClassModel model;
+        try {
+            model = CLASS_FILE.parse(bytes);
+        } catch (Throwable t) {
+            skipped.add(
+                    new LoadedMods.Skipped(jar, hookClass, "", "", t.getClass().getName()));
+            return;
+        }
+        var publicClass = model.flags().has(AccessFlag.PUBLIC);
+        var order = order(model);
+        for (var method : model.methods()) {
+            var methodName = method.methodName().stringValue();
+            var hookName = parseHookName(methodName);
+            if (hookName == null) {
+                continue;
+            }
+            var descriptor = method.methodType().stringValue();
+            if (!publicClass) {
+                skipped.add(
+                        new LoadedMods.Skipped(jar, hookClass, methodName, descriptor, "hook class must be public"));
+                continue;
+            }
+            if (!isHookMethod(method, descriptor, hookName.phase())) {
+                skipped.add(new LoadedMods.Skipped(
+                        jar,
+                        hookClass,
+                        methodName,
+                        descriptor,
+                        methodName + " must be public static with a supported signature"));
+                continue;
+            }
+            candidates.add(new Candidate(
+                    jar, hookClass, methodName, descriptor, hookName.phase(), hookName.remainder(), order));
+        }
+    }
+
+    private static int order(ClassModel model) {
+        for (var field : model.fields()) {
+            if (!field.fieldName().stringValue().equals("ORDER")) {
+                continue;
+            }
+            if (!field.fieldType().stringValue().equals("I")) {
+                continue;
+            }
+            var attribute = field.findAttribute(Attributes.constantValue());
+            if (attribute.isPresent() && attribute.get().constant().constantValue() instanceof Integer value) {
+                return value;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean mightDeclareHook(byte[] bytes) {
+        return contains(bytes, "onEnter") || contains(bytes, "onExit");
+    }
+
+    private static boolean contains(byte[] bytes, String text) {
+        var needle = text.getBytes(StandardCharsets.UTF_8);
+        for (var i = 0; i <= bytes.length - needle.length; i++) {
+            var match = true;
+            for (var j = 0; j < needle.length; j++) {
+                if (bytes[i + j] != needle[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static HookName parseHookName(String name) {
+        if (name.startsWith("onEnter")) {
+            return new HookName(MethodHook.Phase.ENTER, name.substring("onEnter".length()));
+        }
+        if (name.startsWith("onExit")) {
+            return new HookName(MethodHook.Phase.EXIT, name.substring("onExit".length()));
+        }
+        return null;
+    }
+
+    private static boolean isHookMethod(
+            java.lang.classfile.MethodModel method, String descriptor, MethodHook.Phase phase) {
+        var flags = method.flags();
+        var signature = MethodSignature.parse(descriptor);
+        var cancels = phase == MethodHook.Phase.ENTER && signature.returnType().equals("Z");
+        return flags.has(AccessFlag.PUBLIC)
+                && flags.has(AccessFlag.STATIC)
+                && (signature.returnsVoid() || cancels || phase == MethodHook.Phase.EXIT);
+    }
+}

@@ -1,5 +1,10 @@
 package com.pzcore.agent;
 
+import com.pzcore.agent.api.GameApiIndex;
+import com.pzcore.agent.mods.ModLoader;
+import com.pzcore.agent.transform.HookInjector;
+import com.pzcore.agent.transform.PzCoreTransformer;
+import com.pzcore.agent.transform.TransformStats;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -10,17 +15,21 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
 
 /**
- * JVM agent entry point for PzCore.
+ * JVM agent entry point for PzCore: the composition root that wires logging, mod loading,
+ * the transformer, and statistics together.
  *
  * <p>Loaded through {@code -javaagent:pz-agent.jar} (premain) or the attach API
- * (agentmain). A guarded transformer is registered, but no game classes are changed yet.
+ * (agentmain). A guarded transformer injects mod hooks into {@code zombie/} game classes.
  *
  * <p>This agent supports Java 25 only. It is compiled for Java 25 bytecode, so older
  * JVMs reject it before {@code premain}/{@code agentmain} run; newer JVMs are rejected
  * explicitly at startup.
+ *
+ * <p>{@link #hookFailed(Throwable)} is part of the generated-bytecode contract: injected
+ * hooks call it when a hook throws, so its name and descriptor must not change.
  */
 public final class PzCoreAgent {
-    private static final String PREFIX = "[PzAgent] ";
+    private static final AgentLogger LOG = AgentLogger.stderr();
     private static final int SUPPORTED_JAVA_VERSION = 25;
     private static final String ENABLED_PROPERTY = "pzcore.agent.enabled";
     private static final String MODS_PROPERTY = "pzcore.mods";
@@ -38,6 +47,7 @@ public final class PzCoreAgent {
 
     private static final AtomicReference<State> STATE = new AtomicReference<>(State.NEW);
     private static final AtomicInteger HOOK_FAILURES = new AtomicInteger();
+    // Retained for the lifetime of the process so appended JarFiles stay open.
     private static final List<JarFile> MOD_JARS = new ArrayList<>();
 
     private PzCoreAgent() {}
@@ -61,14 +71,14 @@ public final class PzCoreAgent {
             if (outcome.state() == State.RUNNING) {
                 registerTransformer(inst);
             }
-            log(outcome.message());
+            LOG.log(outcome.message());
             STATE.set(outcome.state());
             if (TransformStats.isEnabled()) {
-                log("premain: " + ((System.nanoTime() - startedAt) / 1_000_000) + " ms");
+                LOG.log("premain: " + ((System.nanoTime() - startedAt) / 1_000_000) + " ms");
             }
         } catch (Throwable t) {
             STATE.set(State.DISABLED);
-            log("initialization failed: " + t.getClass().getName() + messageSuffix(t));
+            LOG.log("initialization failed: " + t.getClass().getName() + messageSuffix(t));
         }
     }
 
@@ -76,16 +86,22 @@ public final class PzCoreAgent {
         if (inst == null) {
             return;
         }
-        var mods = ModLoader.load(modsDir());
+        var mods = ModLoader.load(modsDir(), () -> GameApiIndex.load(LOG), LOG);
         appendModJars(inst, mods.jars());
-        var transformer = new PzCoreTransformer(mods.registry(), inst);
+        var injector = new HookInjector(LOG);
+        var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
+            try {
+                inst.removeTransformer(self);
+            } catch (Throwable _) {
+            }
+        });
         inst.addTransformer(transformer, false);
         if (TransformStats.isEnabled()) {
             Runtime.getRuntime()
-                    .addShutdownHook(new Thread(() -> log("stats: " + transformer.stats()), "pzcore-stats"));
+                    .addShutdownHook(new Thread(() -> LOG.log("stats: " + transformer.stats()), "pzcore-stats"));
         }
         if (!mods.registry().isEmpty()) {
-            log("hooks: " + mods.registry().size() + " target classes");
+            LOG.log("hooks: " + mods.registry().size() + " target classes");
         }
     }
 
@@ -96,7 +112,7 @@ public final class PzCoreAgent {
                 inst.appendToSystemClassLoaderSearch(file);
                 MOD_JARS.add(file);
             } catch (Throwable t) {
-                log("mod " + jar.getFileName() + " not appended: "
+                LOG.log("mod " + jar.getFileName() + " not appended: "
                         + t.getClass().getName());
             }
         }
@@ -172,18 +188,12 @@ public final class PzCoreAgent {
         return msg == null ? "" : ": " + msg;
     }
 
-    static void log(String message) {
-        try {
-            System.err.println(PREFIX + message);
-        } catch (Throwable _) {
-        }
-    }
-
+    /** Called from injected hook guards when a mod hook throws. Descriptor must not change. */
     public static void hookFailed(Throwable throwable) {
         try {
             var count = HOOK_FAILURES.incrementAndGet();
             if (count <= MAX_HOOK_FAILURES) {
-                log("hook failed: " + throwable.getClass().getName());
+                LOG.log("hook failed: " + throwable.getClass().getName());
             }
         } catch (Throwable _) {
         }

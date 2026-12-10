@@ -1,5 +1,4 @@
 import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApisExtension
-import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 plugins {
     java
@@ -78,17 +77,6 @@ tasks.register("checkNoRuntimeDependencies") {
 
 tasks.check {
     dependsOn("checkNoRuntimeDependencies")
-}
-
-tasks.withType<JavaCompile>().configureEach {
-    options.release = 25
-    options.encoding = "UTF-8"
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
-}
-
-tasks.withType<AbstractArchiveTask>().configureEach {
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
 }
 
 tasks.jar {

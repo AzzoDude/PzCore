@@ -22,6 +22,15 @@ final class PathValues {
         }
     }
 
+    /** Real path when resolvable, otherwise the absolute normalized path. */
+    static Path canonical(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException _) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
     /** Reads a text file, or {@code ""} when it cannot be read (missing, locked, ...). */
     static String readString(Path file) {
         try {

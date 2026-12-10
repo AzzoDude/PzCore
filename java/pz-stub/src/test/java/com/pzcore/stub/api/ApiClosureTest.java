@@ -41,7 +41,7 @@ class ApiClosureTest {
 
     @Test
     void effectiveEntriesPrefersHighestApplicableVersion() {
-        var entries = ApiClosure.effectiveEntries(List.of(
+        var entries = GameJar.effectiveEntries(List.of(
                 "zombie/A.class",
                 "META-INF/versions/11/zombie/A.class",
                 "META-INF/versions/25/zombie/A.class",
@@ -53,7 +53,7 @@ class ApiClosureTest {
 
     @Test
     void effectiveEntriesIsOrderIndependent() {
-        var entries = ApiClosure.effectiveEntries(List.of(
+        var entries = GameJar.effectiveEntries(List.of(
                 "META-INF/versions/25/zombie/A.class", "zombie/A.class", "META-INF/versions/17/zombie/A.class"));
 
         assertEquals(Map.of("zombie/A", "META-INF/versions/25/zombie/A.class"), entries);
@@ -61,9 +61,9 @@ class ApiClosureTest {
 
     @Test
     void recognizesJdkPackagesByModule() {
-        assertTrue(ApiClosure.isJdk("java/lang/String"));
-        assertTrue(ApiClosure.isJdk("org/w3c/dom/Document"));
-        assertFalse(ApiClosure.isJdk("org/joml/Vector3f"));
+        assertTrue(JdkPackages.isJdk("java/lang/String"));
+        assertTrue(JdkPackages.isJdk("org/w3c/dom/Document"));
+        assertFalse(JdkPackages.isJdk("org/joml/Vector3f"));
     }
 
     @Test

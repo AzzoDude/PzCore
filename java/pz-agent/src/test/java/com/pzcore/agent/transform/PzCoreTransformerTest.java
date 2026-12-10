@@ -1,4 +1,4 @@
-package com.pzcore.agent;
+package com.pzcore.agent.transform;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.pzcore.agent.AgentLogger;
+import com.pzcore.agent.hooks.HookRegistry;
+import com.pzcore.agent.hooks.MethodHook;
 import com.pzcore.fixture.TestTarget;
 import java.io.IOException;
 import java.io.InputStream;
@@ -123,7 +126,8 @@ class PzCoreTransformerTest {
     }
 
     private static PzCoreTransformer transformer(HookRegistry registry, boolean stats) {
-        return new PzCoreTransformer(registry, null, new TransformStats(stats));
+        AgentLogger logger = message -> {};
+        return new PzCoreTransformer(registry, new HookInjector(logger), new TransformStats(stats), logger, self -> {});
     }
 
     private static HookRegistry registry(String... classNames) {

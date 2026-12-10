@@ -1,4 +1,4 @@
-package com.pzcore.agent;
+package com.pzcore.agent.transform;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.pzcore.agent.hooks.MethodHook;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -18,6 +19,7 @@ class HookInjectorTest {
     private static final String TARGET = "zombie/fixture/AgentTarget";
     private static final String HOOK = "com/pzcore/fixture/ModHook";
     private static final String INSTANCE_HOOK = "(Lzombie/fixture/AgentTarget;)V";
+    private static final HookInjector INJECTOR = new HookInjector(message -> {});
 
     @Test
     void injectsEnterAtMethodEntry() throws Exception {
@@ -152,7 +154,7 @@ class HookInjectorTest {
                 hook("enter", INSTANCE_HOOK, "statik", "()", "()V", false, MethodHook.Phase.ENTER),
                 hook("enter", INSTANCE_HOOK, "render", "(I)", "()V", false, MethodHook.Phase.ENTER));
 
-        assertNull(HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks));
+        assertNull(INJECTOR.inject(TARGET, readClass(TARGET + ".class"), hooks));
     }
 
     @Test
@@ -276,7 +278,7 @@ class HookInjectorTest {
     }
 
     private static byte[] inject(List<MethodHook> hooks) throws IOException {
-        var transformed = HookInjector.inject(TARGET, readClass(TARGET + ".class"), hooks);
+        var transformed = INJECTOR.inject(TARGET, readClass(TARGET + ".class"), hooks);
         assertNotNull(transformed);
         return transformed;
     }
