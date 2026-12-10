@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -35,6 +36,7 @@ public class TransformerBenchmark {
     private PzCoreTransformer emptyRegistry;
     private PzCoreTransformer oneHook;
     private PzCoreTransformer tenHooks;
+    private PzCoreTransformer noMatch;
     private byte[] targetBytes;
 
     @Setup
@@ -42,6 +44,7 @@ public class TransformerBenchmark {
         emptyRegistry = transformer(HookRegistry.EMPTY);
         oneHook = transformer(registry(1));
         tenHooks = transformer(registry(10));
+        noMatch = transformer(registryFor("missingMethod"));
         targetBytes = readClass(TARGET + ".class");
     }
 
@@ -65,6 +68,12 @@ public class TransformerBenchmark {
         hole.consume(tenHooks.transform(null, LOADER, TARGET, null, null, targetBytes));
     }
 
+    /** Registry hits this class name, but no hook's target method exists on it. */
+    @Benchmark
+    public void targetWithoutMatch(Blackhole hole) {
+        hole.consume(noMatch.transform(null, LOADER, TARGET, null, null, targetBytes));
+    }
+
     private static PzCoreTransformer transformer(HookRegistry registry) {
         AgentLogger logger = message -> {};
         return new PzCoreTransformer(registry, new HookInjector(logger), new TransformStats(false), logger, self -> {});
@@ -86,6 +95,19 @@ public class TransformerBenchmark {
         var byClass = new HashMap<String, List<MethodHook>>();
         byClass.put(TARGET, hooks);
         return new HookRegistry(byClass);
+    }
+
+    private static HookRegistry registryFor(String targetMethod) {
+        var hook = new MethodHook(
+                "com/pzcore/fixture/ModHook",
+                "enter",
+                "(Lzombie/fixture/AgentTarget;)V",
+                List.of(targetMethod),
+                "()",
+                "()V",
+                false,
+                MethodHook.Phase.ENTER);
+        return new HookRegistry(Map.of(TARGET, List.of(hook)));
     }
 
     private static byte[] readClass(String name) throws IOException {
