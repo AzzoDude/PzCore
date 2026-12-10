@@ -29,15 +29,23 @@ public final class ModLoader {
     private ModLoader() {}
 
     public static LoadedMods load(Path path) {
-        return load(path, () -> GameApiIndex.load(AgentLogger.stderr()), AgentLogger.stderr());
+        return load(path == null ? List.of() : List.of(path));
     }
 
     public static LoadedMods load(Path path, Supplier<GameApiIndex> indexSupplier) {
-        return load(path, indexSupplier, AgentLogger.stderr());
+        return load(path == null ? List.of() : List.of(path), indexSupplier, AgentLogger.stderr());
     }
 
-    public static LoadedMods load(Path path, Supplier<GameApiIndex> indexSupplier, AgentLogger logger) {
-        if (path == null) {
+    public static LoadedMods load(List<Path> paths) {
+        return load(paths, () -> GameApiIndex.load(AgentLogger.stderr()), AgentLogger.stderr());
+    }
+
+    public static LoadedMods load(List<Path> paths, Supplier<GameApiIndex> indexSupplier) {
+        return load(paths, indexSupplier, AgentLogger.stderr());
+    }
+
+    public static LoadedMods load(List<Path> paths, Supplier<GameApiIndex> indexSupplier, AgentLogger logger) {
+        if (paths == null || paths.isEmpty()) {
             return LoadedMods.EMPTY;
         }
         var skipped = new ArrayList<LoadedMods.Skipped>();
@@ -46,9 +54,10 @@ public final class ModLoader {
 
         List<Path> jarPaths;
         try {
-            jarPaths = ModScanner.jars(path);
+            jarPaths = ModScanner.jars(paths);
         } catch (IOException e) {
-            skipped.add(new LoadedMods.Skipped(path, "", "", "", e.getClass().getName()));
+            var root = paths.getFirst();
+            skipped.add(new LoadedMods.Skipped(root, "", "", "", e.getClass().getName()));
             jarPaths = List.of();
         }
 

@@ -6,8 +6,9 @@
 
 ## Mod hooks
 
-The agent scans jars in `~/Zomboid/PzCore/mods` and binds hook methods by name. Mods do not
-declare targets, annotations, or manifest entries.
+The agent scans jars in `~/Zomboid/PzCore/mods` (the PzCore drop folder) and the official
+Project Zomboid mod store `~/Zomboid/mods` recursively (`<ModID>/<version>/media/java/*.jar`),
+then binds hook methods by name. Mods do not declare targets, annotations, or manifest entries.
 
 ```java
 public static void onExitRenderBackground(MainScreenState self) {

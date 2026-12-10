@@ -21,6 +21,8 @@ import java.util.zip.ZipFile;
 final class HookDiscovery {
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final int MAX_CLASS_BYTES = 1 << 20;
+    private static final int MAX_ENTRIES_PER_JAR = 4096;
+    private static final long MAX_INFLATED_BYTES_PER_JAR = 64L << 20;
     private static final String CLASS_SUFFIX = ".class";
     private static final byte[] ON_ENTER = "onEnter".getBytes(StandardCharsets.UTF_8);
     private static final byte[] ON_EXIT = "onExit".getBytes(StandardCharsets.UTF_8);
@@ -64,11 +66,21 @@ final class HookDiscovery {
     }
 
     static List<Candidate> discover(Path jar, List<LoadedMods.Skipped> skipped) {
+        return discover(jar, skipped, MAX_ENTRIES_PER_JAR, MAX_INFLATED_BYTES_PER_JAR);
+    }
+
+    static List<Candidate> discover(Path jar, List<LoadedMods.Skipped> skipped, int maxEntries, long maxInflatedBytes) {
         var candidates = new ArrayList<Candidate>();
         try (var file = new ZipFile(jar.toFile())) {
             var entries = file.entries();
+            var entryCount = 0;
+            var inflated = 0L;
             while (entries.hasMoreElements()) {
                 var entry = entries.nextElement();
+                if (++entryCount > maxEntries) {
+                    skip(skipped, jar, "", "", "", "jar has more than " + maxEntries + " entries");
+                    break;
+                }
                 var name = entry.getName();
                 if (!name.endsWith(CLASS_SUFFIX) || name.equals("module-info.class") || name.startsWith("META-INF/")) {
                     continue;
@@ -81,6 +93,11 @@ final class HookDiscovery {
                 byte[] bytes;
                 try (var in = file.getInputStream(entry)) {
                     bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
+                }
+                inflated += bytes.length;
+                if (inflated > maxInflatedBytes) {
+                    skip(skipped, jar, "", "", "", "jar inflates to more than " + maxInflatedBytes + " bytes");
+                    break;
                 }
                 if (bytes.length > MAX_CLASS_BYTES) {
                     skip(skipped, jar, hookClass, "", "", "class too large");

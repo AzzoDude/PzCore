@@ -88,7 +88,7 @@ public final class PzCoreAgent {
         if (inst == null) {
             return;
         }
-        var mods = ModLoader.load(modsDir(), () -> GameApiIndex.load(LOG), LOG);
+        var mods = ModLoader.load(modsDirs(), () -> GameApiIndex.load(LOG), LOG);
         appendModJars(inst, mods.jars());
         var injector = new HookInjector(LOG);
         var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
@@ -121,16 +121,17 @@ public final class PzCoreAgent {
         }
     }
 
-    private static Path modsDir() {
+    private static List<Path> modsDirs() {
         var value = System.getProperty(MODS_PROPERTY);
-        if (value == null || value.isBlank()) {
-            return Path.of(System.getProperty("user.home"), "Zomboid", "PzCore", "mods");
+        if (value != null && !value.isBlank()) {
+            try {
+                return List.of(Path.of(value));
+            } catch (InvalidPathException _) {
+                return List.of();
+            }
         }
-        try {
-            return Path.of(value);
-        } catch (InvalidPathException _) {
-            return null;
-        }
+        var zomboid = Path.of(System.getProperty("user.home"), "Zomboid");
+        return List.of(zomboid.resolve("PzCore").resolve("mods"), zomboid.resolve("mods"));
     }
 
     private static Outcome evaluate(String args) {
