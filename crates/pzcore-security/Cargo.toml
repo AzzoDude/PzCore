@@ -9,4 +9,7 @@ repository.workspace = true
 readme.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
 windows.workspace = true
