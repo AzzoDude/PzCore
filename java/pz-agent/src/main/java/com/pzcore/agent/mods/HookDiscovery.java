@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.jar.JarFile;
+import java.util.zip.ZipFile;
 
 /**
  * Scans one mod jar and extracts hook candidates: public static methods named
@@ -54,9 +54,18 @@ final class HookDiscovery {
 
     private record HookName(MethodHook.Phase phase, String remainder) {}
 
+    /** Candidates found in one jar plus the diagnostics produced while scanning it. */
+    record Result(List<Candidate> candidates, List<LoadedMods.Skipped> skipped) {}
+
+    static Result discover(Path jar) {
+        var skipped = new ArrayList<LoadedMods.Skipped>();
+        var candidates = discover(jar, skipped);
+        return new Result(List.copyOf(candidates), List.copyOf(skipped));
+    }
+
     static List<Candidate> discover(Path jar, List<LoadedMods.Skipped> skipped) {
         var candidates = new ArrayList<Candidate>();
-        try (var file = new JarFile(jar.toFile())) {
+        try (var file = new ZipFile(jar.toFile())) {
             var entries = file.entries();
             while (entries.hasMoreElements()) {
                 var entry = entries.nextElement();

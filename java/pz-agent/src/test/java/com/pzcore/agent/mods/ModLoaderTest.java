@@ -184,6 +184,19 @@ class ModLoaderTest {
     }
 
     @Test
+    void loadsManyJarsFromDirectory() throws IOException {
+        var mods = Files.createDirectories(temp.resolve("many"));
+        for (var i = 0; i < 5; i++) {
+            writeJar(mods.resolve("mod-" + i + ".jar"), HOOKS + ".class");
+        }
+
+        var loaded = ModLoader.load(mods, ModLoaderTest::staticIndex);
+
+        assertEquals(7, loaded.registry().hooksFor(TARGET).size());
+        assertEquals(5, loaded.jars().size());
+    }
+
+    @Test
     void loadsMultipleJarsFromDirectory() throws IOException {
         var mods = Files.createDirectories(temp.resolve("mods"));
         writeJar(mods.resolve("a.jar"), HOOKS + ".class");

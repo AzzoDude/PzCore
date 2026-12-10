@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.jar.JarFile;
+import java.util.zip.ZipFile;
 
 /**
  * Index of every method declared by {@code zombie/} classes in the game jar, keyed by
@@ -61,7 +61,7 @@ public final class GameApiIndex {
 
     public static GameApiIndex fromJar(Path jar) throws IOException {
         List<EntryRef> refs;
-        try (var file = new JarFile(jar.toFile())) {
+        try (var file = new ZipFile(jar.toFile())) {
             refs = zombieEntries(file);
         }
         var parsed = parseEntries(jar, refs);
@@ -74,7 +74,7 @@ public final class GameApiIndex {
         return new GameApiIndex(bySignature);
     }
 
-    private static List<EntryRef> zombieEntries(JarFile file) {
+    private static List<EntryRef> zombieEntries(ZipFile file) {
         var refs = new ArrayList<EntryRef>();
         var entries = file.entries();
         while (entries.hasMoreElements()) {
@@ -92,8 +92,9 @@ public final class GameApiIndex {
     }
 
     /**
-     * Reads and parses the given entries. Large jars are split into contiguous slices, one
-     * task per core, each with its own {@link JarFile}; results merge in entry order.
+     * Reads and parses the given entries. Large jars are split into contiguous slices balanced
+     * by uncompressed size, one task per core, each with its own {@link ZipFile}; results merge
+     * in entry order.
      */
     private static List<List<TargetMethod>> parseEntries(Path jar, List<EntryRef> refs) throws IOException {
         var totalBytes = refs.stream().mapToLong(EntryRef::size).sum();
@@ -101,11 +102,10 @@ public final class GameApiIndex {
             return List.of(parseSlice(jar, refs));
         }
         var workers = Math.min(Runtime.getRuntime().availableProcessors(), refs.size());
-        var sliceSize = (refs.size() + workers - 1) / workers;
+        var slices = slicesBySize(refs, workers, totalBytes);
         try (ExecutorService pool = Executors.newFixedThreadPool(workers)) {
-            var futures = new ArrayList<Future<List<TargetMethod>>>();
-            for (var from = 0; from < refs.size(); from += sliceSize) {
-                var slice = refs.subList(from, Math.min(refs.size(), from + sliceSize));
+            var futures = new ArrayList<Future<List<TargetMethod>>>(slices.size());
+            for (var slice : slices) {
                 futures.add(pool.submit(() -> parseSlice(jar, slice)));
             }
             var parsed = new ArrayList<List<TargetMethod>>(futures.size());
@@ -114,6 +114,27 @@ public final class GameApiIndex {
             }
             return parsed;
         }
+    }
+
+    /** Contiguous slices balanced by uncompressed size (at most roughly one per worker). */
+    private static List<List<EntryRef>> slicesBySize(List<EntryRef> refs, int workers, long totalBytes) {
+        var targetBytes = Math.max(1, (totalBytes + workers - 1) / workers);
+        var slices = new ArrayList<List<EntryRef>>();
+        var current = new ArrayList<EntryRef>();
+        var currentBytes = 0L;
+        for (var ref : refs) {
+            current.add(ref);
+            currentBytes += Math.max(ref.size(), 0);
+            if (currentBytes >= targetBytes && slices.size() < workers - 1) {
+                slices.add(current);
+                current = new ArrayList<>();
+                currentBytes = 0;
+            }
+        }
+        if (!current.isEmpty()) {
+            slices.add(current);
+        }
+        return slices;
     }
 
     private static List<TargetMethod> await(Future<List<TargetMethod>> future) throws IOException {
@@ -133,7 +154,7 @@ public final class GameApiIndex {
 
     private static List<TargetMethod> parseSlice(Path jar, List<EntryRef> refs) throws IOException {
         var targets = new ArrayList<TargetMethod>();
-        try (var file = new JarFile(jar.toFile())) {
+        try (var file = new ZipFile(jar.toFile())) {
             for (var ref : refs) {
                 var entry = file.getEntry(ref.entryName());
                 if (entry == null) {

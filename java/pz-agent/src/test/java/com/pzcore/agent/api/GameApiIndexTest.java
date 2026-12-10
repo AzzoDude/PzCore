@@ -46,6 +46,27 @@ class GameApiIndexTest {
     }
 
     @Test
+    void indexesManyClassesInEntryOrder() throws IOException {
+        // 800 copies of an ~11KB class crosses the parallel-indexing thresholds
+        // (512+ entries, 8MiB+) while staying deterministic in merge order.
+        var payload = readClass("com/pzcore/agent/transform/HookInjector.class");
+        var jar = temp.resolve("many.jar");
+        try (var out = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (var i = 0; i < 800; i++) {
+                out.putNextEntry(new JarEntry("zombie/fixture/C" + i + ".class"));
+                out.write(payload);
+                out.closeEntry();
+            }
+        }
+
+        var injects = GameApiIndex.fromJar(jar).find(List.of("inject"), "(Ljava/lang/String;[BLjava/util/List;)");
+
+        assertEquals(800, injects.size());
+        assertEquals("zombie/fixture/C0", injects.getFirst().className());
+        assertEquals("zombie/fixture/C799", injects.getLast().className());
+    }
+
+    @Test
     void combinesMethodNameAlternatives() {
         var index = GameApiIndex.of(
                 List.of(new GameApiIndex.TargetMethod("zombie/fixture/AgentTarget", "statik", "(I)", "(I)V", true)));

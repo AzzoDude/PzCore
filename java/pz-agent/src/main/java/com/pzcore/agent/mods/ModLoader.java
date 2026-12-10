@@ -9,14 +9,23 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Supplier;
 
 /**
  * Loads mod jars from a directory (or a single jar), discovers their hooks and binds them to
  * targets. Skipped hooks are returned in {@link LoadedMods#skipped()} and mirrored to the
  * logger; the game API index is built lazily, only when a static hook needs it.
+ *
+ * <p>Jar discovery (the IO- and parse-heavy part) fans out across cores for many-jar scans;
+ * resolution stays sequential so diagnostics and hook order are exactly as if scanned serially.
  */
 public final class ModLoader {
+    /** Discovery runs in parallel at or above this many jars. */
+    private static final int PARALLEL_JARS = 4;
+
     private ModLoader() {}
 
     public static LoadedMods load(Path path) {
@@ -43,10 +52,13 @@ public final class ModLoader {
             jarPaths = List.of();
         }
 
+        var discoveries = discoverAll(jarPaths);
         var resolver = new HookResolver(new SystemClassModelSource(), indexSupplier);
-        for (var jar : jarPaths) {
+        for (var i = 0; i < jarPaths.size(); i++) {
+            var discovery = discoveries.get(i);
+            skipped.addAll(discovery.skipped());
             var resolved = 0;
-            for (var candidate : HookDiscovery.discover(jar, skipped)) {
+            for (var candidate : discovery.candidates()) {
                 switch (resolver.resolve(candidate)) {
                     case HookResolver.Resolution.Resolved result -> {
                         hooks.computeIfAbsent(result.targetClass(), key -> new ArrayList<>())
@@ -63,12 +75,47 @@ public final class ModLoader {
                 }
             }
             if (resolved > 0) {
-                jars.add(jar);
+                jars.add(jarPaths.get(i));
             }
         }
 
         skipped.forEach(skip -> logger.log(skip.message()));
         var registry = hooks.isEmpty() ? HookRegistry.EMPTY : new HookRegistry(hooks);
         return new LoadedMods(registry, jars, skipped);
+    }
+
+    /** Discovers every jar (in parallel for many jars), preserving jar order in the results. */
+    private static List<HookDiscovery.Result> discoverAll(List<Path> jarPaths) {
+        if (jarPaths.size() < PARALLEL_JARS) {
+            return jarPaths.stream().map(HookDiscovery::discover).toList();
+        }
+        var workers = Math.min(Runtime.getRuntime().availableProcessors(), jarPaths.size());
+        try (var pool = Executors.newFixedThreadPool(workers)) {
+            var futures = new ArrayList<Future<HookDiscovery.Result>>(jarPaths.size());
+            for (var jar : jarPaths) {
+                futures.add(pool.submit(() -> HookDiscovery.discover(jar)));
+            }
+            var discoveries = new ArrayList<HookDiscovery.Result>(futures.size());
+            for (var i = 0; i < futures.size(); i++) {
+                discoveries.add(await(futures.get(i), jarPaths.get(i)));
+            }
+            return discoveries;
+        }
+    }
+
+    private static HookDiscovery.Result await(Future<HookDiscovery.Result> future, Path jar) {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return failed(jar, e);
+        } catch (ExecutionException e) {
+            return failed(jar, e.getCause());
+        }
+    }
+
+    private static HookDiscovery.Result failed(Path jar, Throwable cause) {
+        var reason = cause == null ? "unknown" : cause.getClass().getName();
+        return new HookDiscovery.Result(List.of(), List.of(new LoadedMods.Skipped(jar, "", "", "", reason)));
     }
 }
