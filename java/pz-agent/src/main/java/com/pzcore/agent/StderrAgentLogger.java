@@ -10,6 +10,7 @@ final class StderrAgentLogger implements AgentLogger {
         try {
             System.err.println("[PzAgent] " + message);
         } catch (Throwable _) {
+            // Logging must never throw into agent or game code.
         }
     }
 }

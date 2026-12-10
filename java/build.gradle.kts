@@ -1,9 +1,12 @@
+import com.diffplug.gradle.spotless.SpotlessExtension
 import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApis
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
-    id("com.diffplug.spotless") version "8.12.0" apply false
-    id("de.thetaphi.forbiddenapis") version "3.11" apply false
+    alias(libs.plugins.spotless) apply false
+    alias(libs.plugins.forbiddenapis) apply false
+    alias(libs.plugins.errorprone) apply false
 }
 
 subprojects {
@@ -21,12 +24,36 @@ subprojects {
             isReproducibleFileOrder = true
         }
 
+        tasks.withType<Test>().configureEach {
+            testLogging {
+                events("passed", "skipped", "failed")
+                exceptionFormat = TestExceptionFormat.FULL
+            }
+        }
+
         tasks.withType<CheckForbiddenApis>().configureEach {
             bundledSignatures = setOf("jdk-internal-25")
         }
 
         tasks.named("forbiddenApisTest") {
             enabled = false
+        }
+    }
+
+    plugins.withId("com.diffplug.spotless") {
+        extensions.configure<SpotlessExtension> {
+            java {
+                target("src/main/java/**/*.java", "src/test/java/**/*.java", "src/jmh/java/**/*.java")
+                palantirJavaFormat(libs.versions.palantir.get())
+                removeUnusedImports()
+                trimTrailingWhitespace()
+                endWithNewline()
+            }
+            kotlinGradle {
+                ktlint(libs.versions.ktlint.get())
+                trimTrailingWhitespace()
+                endWithNewline()
+            }
         }
     }
 }

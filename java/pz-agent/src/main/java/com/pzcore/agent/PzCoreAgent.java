@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
+import java.util.regex.Pattern;
 
 /**
  * JVM agent entry point for PzCore: the composition root that wires logging, mod loading,
@@ -35,6 +36,7 @@ public final class PzCoreAgent {
     private static final String MODS_PROPERTY = "pzcore.mods";
     private static final int MAX_ARGS_LENGTH = 256;
     private static final int MAX_HOOK_FAILURES = 5;
+    private static final Pattern COMMA_SEPARATOR = Pattern.compile(",");
 
     private enum State {
         NEW,
@@ -93,6 +95,7 @@ public final class PzCoreAgent {
             try {
                 inst.removeTransformer(self);
             } catch (Throwable _) {
+                // Best-effort removal: the transformer is disabled either way.
             }
         });
         inst.addTransformer(transformer, false);
@@ -155,7 +158,7 @@ public final class PzCoreAgent {
         }
 
         var prefix = args.substring(0, Math.min(args.length(), MAX_ARGS_LENGTH));
-        for (var part : prefix.split(",")) {
+        for (var part : COMMA_SEPARATOR.splitAsStream(prefix).toList()) {
             var sep = part.indexOf('=');
             if (sep < 0) continue;
             if (part.substring(0, sep).trim().equalsIgnoreCase("enabled")
@@ -196,6 +199,7 @@ public final class PzCoreAgent {
                 LOG.log("hook failed: " + throwable.getClass().getName());
             }
         } catch (Throwable _) {
+            // Must never throw into injected game code.
         }
     }
 }

@@ -5,11 +5,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarFile;
+import java.util.regex.Pattern;
 
 /** Finds the game jar on the process classpath, preferring {@code projectzomboid.jar}. */
 final class GameJarLocator {
     private static final String GAME_JAR_PROPERTY = "pzcore.gameJar";
     private static final String GAME_JAR_NAME = "projectzomboid.jar";
+    private static final Pattern PATH_SEPARATOR = Pattern.compile(Pattern.quote(File.pathSeparator));
 
     private GameJarLocator() {}
 
@@ -25,7 +27,7 @@ final class GameJarLocator {
             return null;
         }
         Path fallback = null;
-        for (var entry : classPath.split(File.pathSeparator)) {
+        for (var entry : PATH_SEPARATOR.splitAsStream(classPath).toList()) {
             if (entry.isBlank()) {
                 continue;
             }
@@ -52,6 +54,7 @@ final class GameJarLocator {
                 }
             }
         } catch (IOException | RuntimeException _) {
+            return false;
         }
         return false;
     }

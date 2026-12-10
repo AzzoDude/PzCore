@@ -15,7 +15,7 @@ class StubManifestTest {
     void foldsLinesAtSeventyTwoBytes() {
         var text = new String(new StubManifest().put("PzCore-Game-SHA256", SHA).toBytes(), StandardCharsets.US_ASCII);
 
-        for (var line : text.split("\r\n")) {
+        for (var line : text.lines().toList()) {
             assertTrue(line.getBytes(StandardCharsets.US_ASCII).length <= 72, line);
         }
     }

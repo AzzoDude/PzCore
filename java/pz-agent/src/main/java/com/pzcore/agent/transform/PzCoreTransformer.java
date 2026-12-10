@@ -114,6 +114,7 @@ public final class PzCoreTransformer implements ClassFileTransformer {
             try {
                 onDisabled.accept(this);
             } catch (Throwable _) {
+                // The transformer stays disabled even if notification fails.
             }
         }
     }

@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Steam installs: roots from the registry (plus fallbacks), then every configured library. */
 final class SteamLibrarySource implements GameLibrarySource {
@@ -35,7 +36,7 @@ final class SteamLibrarySource implements GameLibrarySource {
         return List.copyOf(roots.values());
     }
 
-    private static void addRoot(LinkedHashMap<String, Path> roots, String value) {
+    private static void addRoot(Map<String, Path> roots, String value) {
         PathValues.parse(value).filter(Files::isDirectory).ifPresent(path -> {
             var real = PathValues.canonical(path);
             roots.putIfAbsent(real.toString(), real);

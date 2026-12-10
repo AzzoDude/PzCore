@@ -65,28 +65,37 @@ public final class GameApiIndex {
                     continue;
                 }
                 var className = name.substring(0, name.length() - ".class".length());
-                try {
-                    for (var method : CLASS_FILE.parse(bytes).methods()) {
-                        var methodName = method.methodName().stringValue();
-                        if (methodName.startsWith("<")) {
-                            continue;
-                        }
-                        var descriptor = method.methodType().stringValue();
-                        var target = new TargetMethod(
-                                className,
-                                methodName,
-                                MethodSignature.parse(descriptor).params(),
-                                descriptor,
-                                method.flags().has(AccessFlag.STATIC));
-                        bySignature
-                                .computeIfAbsent(methodName + target.params(), key -> new ArrayList<>())
-                                .add(target);
-                    }
-                } catch (Throwable _) {
+                for (var target : methodsOf(bytes, className)) {
+                    bySignature
+                            .computeIfAbsent(target.methodName() + target.params(), key -> new ArrayList<>())
+                            .add(target);
                 }
             }
         }
         return new GameApiIndex(bySignature);
+    }
+
+    /** Indexable methods of one class; empty when the class cannot be parsed. */
+    private static List<TargetMethod> methodsOf(byte[] bytes, String className) {
+        try {
+            var targets = new ArrayList<TargetMethod>();
+            for (var method : CLASS_FILE.parse(bytes).methods()) {
+                var methodName = method.methodName().stringValue();
+                if (methodName.startsWith("<")) {
+                    continue;
+                }
+                var descriptor = method.methodType().stringValue();
+                targets.add(new TargetMethod(
+                        className,
+                        methodName,
+                        MethodSignature.parse(descriptor).params(),
+                        descriptor,
+                        method.flags().has(AccessFlag.STATIC)));
+            }
+            return targets;
+        } catch (Throwable _) {
+            return List.of();
+        }
     }
 
     public static GameApiIndex of(List<TargetMethod> methods) {

@@ -59,6 +59,7 @@ public class ModLoaderBenchmark {
                 try {
                     Files.delete(path);
                 } catch (IOException _) {
+                    // Best-effort temp cleanup.
                 }
             });
         }

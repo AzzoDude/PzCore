@@ -2,7 +2,9 @@ import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApisExtension
 
 plugins {
     java
-    id("com.diffplug.spotless")
+    alias(libs.plugins.spotless)
+    alias(libs.plugins.jmh)
+    alias(libs.plugins.errorprone)
 }
 
 group = "com.pzcore"
@@ -19,41 +21,19 @@ java {
     withSourcesJar()
 }
 
-val jmh = sourceSets.create("jmh")
-
 dependencies {
-    testImplementation(platform("org.junit:junit-bom:6.1.3"))
-    testImplementation("org.junit.jupiter:junit-jupiter")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 
-    "jmhImplementation"(sourceSets.main.get().output)
-    "jmhImplementation"(sourceSets.test.get().output)
-    "jmhImplementation"("org.openjdk.jmh:jmh-core:1.37")
-    "jmhAnnotationProcessor"("org.openjdk.jmh:jmh-generator-annprocess:1.37")
+    "errorprone"(libs.errorprone.core)
+
+    "jmh"(libs.jmh.core)
+    "jmhAnnotationProcessor"(libs.jmh.generator.annprocess)
 }
 
-tasks.register<JavaExec>("jmh") {
-    group = "verification"
-    description = "Runs the JMH microbenchmarks."
-
-    dependsOn("jmhClasses")
-    classpath = jmh.runtimeClasspath
-    mainClass = "org.openjdk.jmh.Main"
-}
-
-spotless {
-    java {
-        target("src/main/java/**/*.java", "src/test/java/**/*.java", "src/jmh/java/**/*.java")
-        palantirJavaFormat("2.103.0")
-        removeUnusedImports()
-        trimTrailingWhitespace()
-        endWithNewline()
-    }
-    kotlinGradle {
-        ktlint("1.8.0")
-        trimTrailingWhitespace()
-        endWithNewline()
-    }
+jmh {
+    includeTests.set(true)
 }
 
 extensions.configure<CheckForbiddenApisExtension> {

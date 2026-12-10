@@ -1,6 +1,7 @@
 plugins {
     application
-    id("com.diffplug.spotless")
+    alias(libs.plugins.spotless)
+    alias(libs.plugins.errorprone)
 }
 
 group = "com.pzcore"
@@ -22,23 +23,11 @@ application {
 }
 
 dependencies {
-    testImplementation(platform("org.junit:junit-bom:6.1.3"))
-    testImplementation("org.junit.jupiter:junit-jupiter")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
+    "errorprone"(libs.errorprone.core)
 
-spotless {
-    java {
-        palantirJavaFormat("2.103.0")
-        removeUnusedImports()
-        trimTrailingWhitespace()
-        endWithNewline()
-    }
-    kotlinGradle {
-        ktlint("1.8.0")
-        trimTrailingWhitespace()
-        endWithNewline()
-    }
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.jar {

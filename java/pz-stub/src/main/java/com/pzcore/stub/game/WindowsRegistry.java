@@ -43,13 +43,11 @@ final class WindowsRegistry implements RegistryReader {
     }
 
     private static Optional<String> parse(String output, String name) {
-        for (var line : output.split("\\R")) {
-            var matcher = VALUE.matcher(line.strip());
-            if (matcher.matches() && matcher.group(1).equalsIgnoreCase(name)) {
-                return Optional.of(matcher.group(2).strip());
-            }
-        }
-        return Optional.empty();
+        return output.lines()
+                .map(line -> VALUE.matcher(line.strip()))
+                .filter(matcher -> matcher.matches() && matcher.group(1).equalsIgnoreCase(name))
+                .map(matcher -> matcher.group(2).strip())
+                .findFirst();
     }
 
     private static Charset nativeEncoding() {
