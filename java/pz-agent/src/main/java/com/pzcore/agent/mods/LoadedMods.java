@@ -20,26 +20,27 @@ public record LoadedMods(HookRegistry registry, List<Path> jars, List<Skipped> s
     public record Skipped(Path jar, String hookClass, String hookMethod, String hookDescriptor, String reason) {
         /** Agent log line for this skip. */
         public String message() {
-            var jarName = jar == null ? "?" : jar.getFileName().toString();
             if (hookClass.isEmpty() && hookMethod.isEmpty()) {
-                return "mod " + jarName + " failed: " + reason;
+                return "mod " + jarName() + " failed: " + reason;
             }
             if (hookMethod.isEmpty()) {
-                return "mod " + jarName + " " + hookClass + " skipped: " + reason;
+                return "mod " + jarName() + " " + hookClass + " skipped: " + reason;
             }
-            return "mod " + jarName + " " + hookClass + " " + hookMethod + " skipped: " + reason;
+            return "mod " + jarName() + " " + hookClass + " " + hookMethod + " skipped: " + reason;
         }
 
         /** One-line {@code Validate} report entry for this skip. */
         public String line() {
             if (hookMethod.isEmpty()) {
-                return hookClass.isEmpty()
-                        ? jar.getFileName().toString() + " (" + reason + ")"
-                        : hookClass + " (" + reason + ")";
+                return hookClass.isEmpty() ? jarName() + " (" + reason + ")" : hookClass + " (" + reason + ")";
             }
             return hookDescriptor.isEmpty()
                     ? hookClass + "#" + hookMethod
                     : hookClass + "#" + hookMethod + " " + hookDescriptor;
+        }
+
+        private String jarName() {
+            return jar == null ? "?" : jar.getFileName().toString();
         }
     }
 }

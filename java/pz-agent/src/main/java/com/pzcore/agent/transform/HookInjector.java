@@ -17,6 +17,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -79,14 +80,11 @@ public final class HookInjector {
     }
 
     private CodeTransform injector(String className, MethodModel method, List<MethodHook> hooks, InjectionState state) {
-        var enters = hooks.stream()
-                .filter(hook -> hook.phase() == MethodHook.Phase.ENTER)
-                .toList();
-        var exits = hooks.stream()
-                .filter(hook -> hook.phase() == MethodHook.Phase.EXIT)
-                .toList();
-        return new Injector(logger, className, method, enters, exits, state);
+        return new Injector(logger, className, method, hooks, state);
     }
+
+    /** A hook bound to one method, classified and validated once when the method is captured. */
+    private record HookCall(MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc, boolean valid) {}
 
     /** Whether any method was rewritten during a transform. */
     private static final class InjectionState {
@@ -101,8 +99,8 @@ public final class HookInjector {
         private final TypeKind[] paramKinds;
         private final TypeKind returnKind;
         private final int returnSlot;
-        private final String returnDescriptor;
-        private final MethodSignature base;
+        private final List<HookCall> enters;
+        private final List<HookCall> exits;
 
         CapturedLocals(
                 boolean instance,
@@ -111,16 +109,16 @@ public final class HookInjector {
                 TypeKind[] paramKinds,
                 TypeKind returnKind,
                 int returnSlot,
-                String returnDescriptor,
-                MethodSignature base) {
+                List<HookCall> enters,
+                List<HookCall> exits) {
             this.instance = instance;
             this.selfSlot = selfSlot;
             this.paramSlots = paramSlots;
             this.paramKinds = paramKinds;
             this.returnKind = returnKind;
             this.returnSlot = returnSlot;
-            this.returnDescriptor = returnDescriptor;
-            this.base = base;
+            this.enters = enters;
+            this.exits = exits;
         }
     }
 
@@ -128,8 +126,7 @@ public final class HookInjector {
         private final AgentLogger logger;
         private final String className;
         private final MethodModel method;
-        private final List<MethodHook> enters;
-        private final List<MethodHook> exits;
+        private final List<MethodHook> hooks;
         private final InjectionState state;
 
         private boolean started;
@@ -140,14 +137,12 @@ public final class HookInjector {
                 AgentLogger logger,
                 String className,
                 MethodModel method,
-                List<MethodHook> enters,
-                List<MethodHook> exits,
+                List<MethodHook> hooks,
                 InjectionState state) {
             this.logger = logger;
             this.className = className;
             this.method = method;
-            this.enters = enters;
-            this.exits = exits;
+            this.hooks = hooks;
             this.state = state;
         }
 
@@ -168,29 +163,29 @@ public final class HookInjector {
 
         @Override
         public void atEnd(CodeBuilder builder) {
-            if (!started || exits.stream().allMatch(hook -> hook.kind() == MethodHook.Kind.EXIT_RETURN)) {
+            if (!started || captured.exits.stream().allMatch(call -> call.kind() == MethodHook.Kind.EXIT_RETURN)) {
                 return;
             }
             var end = builder.newBoundLabel();
             var handler = builder.newBoundLabel();
             var throwable = builder.allocateLocal(TypeKind.REFERENCE);
             builder.storeLocal(TypeKind.REFERENCE, throwable);
-            for (var hook : exits) {
-                if (hook.kind() == MethodHook.Kind.EXIT_RETURN) {
+            for (var call : captured.exits) {
+                if (call.kind() == MethodHook.Kind.EXIT_RETURN) {
                     continue;
                 }
-                if (!validHook(hook)) {
-                    logger.log("hook " + hook.hookMethod() + " skipped: descriptor does not match target");
+                if (!call.valid()) {
+                    logger.log("hook " + call.hook().hookMethod() + " skipped: descriptor does not match target");
                     continue;
                 }
-                if (hook.kind() == MethodHook.Kind.EXIT_THROWN) {
+                if (call.kind() == MethodHook.Kind.EXIT_THROWN) {
                     guard(builder, () -> {
                         loadReceiverAndArgs(builder);
                         builder.loadLocal(TypeKind.REFERENCE, throwable);
-                        invoke(builder, hook);
+                        invoke(builder, call);
                     });
                 } else {
-                    emitHook(builder, hook);
+                    emitHook(builder, call);
                 }
             }
             builder.loadLocal(TypeKind.REFERENCE, throwable);
@@ -228,31 +223,69 @@ public final class HookInjector {
 
             var signature = MethodSignature.parse(method.methodType().stringValue());
             var base = instance ? signature.prependParameter("L" + className + ";") : signature;
+
+            var enters = new ArrayList<HookCall>();
+            var exits = new ArrayList<HookCall>();
+            for (var hook : hooks) {
+                var call = hookCall(hook, base, returnKind, returnDescriptor);
+                if (hook.phase() == MethodHook.Phase.ENTER) {
+                    enters.add(call);
+                } else {
+                    exits.add(call);
+                }
+            }
             return new CapturedLocals(
-                    instance, selfSlot, paramSlots, paramKinds, returnKind, returnSlot, returnDescriptor, base);
+                    instance,
+                    selfSlot,
+                    paramSlots,
+                    paramKinds,
+                    returnKind,
+                    returnSlot,
+                    List.copyOf(enters),
+                    List.copyOf(exits));
+        }
+
+        private HookCall hookCall(MethodHook hook, MethodSignature base, TypeKind returnKind, String returnDescriptor) {
+            var signature = hook.hookSignature();
+            var kind = hook.kind(signature);
+            var valid = switch (kind) {
+                case EXIT_RETURN ->
+                    returnKind != TypeKind.VOID
+                            && hook.hookDescriptor()
+                                    .equals(base.appendParameter(returnDescriptor)
+                                            .withReturn(returnDescriptor)
+                                            .descriptor());
+                case EXIT_THROWN ->
+                    hook.hookDescriptor()
+                            .equals(base.appendParameter(THROWABLE_DESCRIPTOR)
+                                    .withReturn("V")
+                                    .descriptor());
+                default -> true;
+            };
+            return new HookCall(hook, kind, signature.type(), valid);
         }
 
         private void emitEnters(CodeBuilder builder) {
-            for (var hook : enters) {
-                if (hook.kind() == MethodHook.Kind.ENTER_CANCEL) {
+            for (var call : captured.enters) {
+                if (call.kind() == MethodHook.Kind.ENTER_CANCEL) {
                     var proceed = builder.newLabel();
-                    guard(builder, () -> invokeHook(builder, hook), b -> b.iconst_0());
+                    guard(builder, () -> invokeHook(builder, call), b -> b.iconst_0());
                     builder.ifeq(proceed);
                     emitDefaultReturn(builder);
                     builder.labelBinding(proceed);
                 } else {
-                    emitHook(builder, hook);
+                    emitHook(builder, call);
                 }
             }
         }
 
-        private void emitHook(CodeBuilder builder, MethodHook hook) {
-            guard(builder, () -> invokeHook(builder, hook));
+        private void emitHook(CodeBuilder builder, HookCall call) {
+            guard(builder, () -> invokeHook(builder, call));
         }
 
-        private void invokeHook(CodeBuilder builder, MethodHook hook) {
+        private void invokeHook(CodeBuilder builder, HookCall call) {
             loadReceiverAndArgs(builder);
-            invoke(builder, hook);
+            invoke(builder, call);
         }
 
         private void loadReceiverAndArgs(CodeBuilder builder) {
@@ -264,11 +297,11 @@ public final class HookInjector {
             }
         }
 
-        private void invoke(CodeBuilder builder, MethodHook hook) {
+        private void invoke(CodeBuilder builder, HookCall call) {
             builder.invokestatic(
-                    ClassDesc.of(hook.hookClass().replace('/', '.')),
-                    hook.hookMethod(),
-                    MethodTypeDesc.ofDescriptor(hook.hookDescriptor()));
+                    ClassDesc.of(call.hook().hookClass().replace('/', '.')),
+                    call.hook().hookMethod(),
+                    call.typeDesc());
         }
 
         private void emitDefaultReturn(CodeBuilder builder) {
@@ -284,53 +317,34 @@ public final class HookInjector {
         }
 
         private void emitOnReturn(CodeBuilder builder) {
-            if (exits.isEmpty()) {
+            if (captured.exits.isEmpty()) {
                 return;
             }
             if (captured.returnKind != TypeKind.VOID) {
                 builder.storeLocal(captured.returnKind, captured.returnSlot);
             }
-            for (var hook : exits) {
-                if (hook.kind() == MethodHook.Kind.EXIT_THROWN) {
+            for (var call : captured.exits) {
+                if (call.kind() == MethodHook.Kind.EXIT_THROWN) {
                     continue;
                 }
-                if (!validHook(hook)) {
-                    logger.log("hook " + hook.hookMethod() + " skipped: descriptor does not match target");
+                if (!call.valid()) {
+                    logger.log("hook " + call.hook().hookMethod() + " skipped: descriptor does not match target");
                     continue;
                 }
-                if (hook.kind() == MethodHook.Kind.EXIT_RETURN) {
+                if (call.kind() == MethodHook.Kind.EXIT_RETURN) {
                     guard(builder, () -> {
                         loadReceiverAndArgs(builder);
                         builder.loadLocal(captured.returnKind, captured.returnSlot);
-                        invoke(builder, hook);
+                        invoke(builder, call);
                         builder.storeLocal(captured.returnKind, captured.returnSlot);
                     });
                 } else {
-                    emitHook(builder, hook);
+                    emitHook(builder, call);
                 }
             }
             if (captured.returnKind != TypeKind.VOID) {
                 builder.loadLocal(captured.returnKind, captured.returnSlot);
             }
-        }
-
-        private boolean validHook(MethodHook hook) {
-            return switch (hook.kind()) {
-                case EXIT_RETURN ->
-                    captured.returnKind != TypeKind.VOID
-                            && hook.hookDescriptor()
-                                    .equals(captured.base
-                                            .appendParameter(captured.returnDescriptor)
-                                            .withReturn(captured.returnDescriptor)
-                                            .descriptor());
-                case EXIT_THROWN ->
-                    hook.hookDescriptor()
-                            .equals(captured.base
-                                    .appendParameter(THROWABLE_DESCRIPTOR)
-                                    .withReturn("V")
-                                    .descriptor());
-                default -> true;
-            };
         }
     }
 

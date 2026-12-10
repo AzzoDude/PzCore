@@ -158,15 +158,14 @@ public final class PzCoreAgent {
         }
 
         var prefix = args.substring(0, Math.min(args.length(), MAX_ARGS_LENGTH));
-        for (var part : COMMA_SEPARATOR.splitAsStream(prefix).toList()) {
-            var sep = part.indexOf('=');
-            if (sep < 0) continue;
-            if (part.substring(0, sep).trim().equalsIgnoreCase("enabled")
-                    && part.substring(sep + 1).trim().equalsIgnoreCase("false")) {
-                return true;
-            }
-        }
-        return false;
+        return COMMA_SEPARATOR.splitAsStream(prefix).anyMatch(PzCoreAgent::disablesInPart);
+    }
+
+    private static boolean disablesInPart(String part) {
+        var sep = part.indexOf('=');
+        return sep >= 0
+                && part.substring(0, sep).trim().equalsIgnoreCase("enabled")
+                && part.substring(sep + 1).trim().equalsIgnoreCase("false");
     }
 
     private static String sanitize(String args) {

@@ -26,32 +26,28 @@ public final class TransformStats {
     }
 
     void callback() {
-        if (enabled) {
-            callbacks.incrementAndGet();
-        }
+        count(callbacks);
     }
 
     void nameHit() {
-        if (enabled) {
-            nameHits.incrementAndGet();
-        }
+        count(nameHits);
     }
 
     void parse() {
-        if (enabled) {
-            parses.incrementAndGet();
-        }
+        count(parses);
     }
 
     void injection() {
-        if (enabled) {
-            injections.incrementAndGet();
-        }
+        count(injections);
     }
 
     void failure() {
+        count(failures);
+    }
+
+    private void count(AtomicLong counter) {
         if (enabled) {
-            failures.incrementAndGet();
+            counter.incrementAndGet();
         }
     }
 

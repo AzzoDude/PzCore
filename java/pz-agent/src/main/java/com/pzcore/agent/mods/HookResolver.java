@@ -61,28 +61,16 @@ final class HookResolver {
         var model = models.load(targetClass);
         if (model.isEmpty()) {
             // Target class not loaded yet: bind by name/params and let the injector match later.
-            return new Resolution.Resolved(
-                    targetClass,
-                    new MethodHook(
-                            candidate.hookClass(),
-                            candidate.hookMethod(),
-                            candidate.hookDescriptor(),
-                            targetMethods,
-                            targetParams,
-                            "",
-                            false,
-                            candidate.phase(),
-                            candidate.order()));
+            return new Resolution.Resolved(targetClass, candidate.hook(targetMethods, targetParams, "", false));
         }
         var match = findMethod(model.get(), targetMethods, targetParams, false);
         if (match == null && candidate.phase() == MethodHook.Phase.EXIT) {
-            var stripped = paramsWithoutLast(targetParams);
+            var stripped = signature.withoutLastParameter().paramsAfterFirst();
             if (!stripped.equals(targetParams)) {
                 var strippedMatch = findMethod(model.get(), targetMethods, stripped, false);
                 if (strippedMatch != null
                         && hasValidExtraParameter(
-                                candidate.hookDescriptor(),
-                                strippedMatch.methodType().stringValue())) {
+                                signature, strippedMatch.methodType().stringValue())) {
                     match = strippedMatch;
                 }
             }
@@ -95,16 +83,11 @@ final class HookResolver {
         }
         return new Resolution.Resolved(
                 targetClass,
-                new MethodHook(
-                        candidate.hookClass(),
-                        candidate.hookMethod(),
-                        candidate.hookDescriptor(),
+                candidate.hook(
                         List.of(match.methodName().stringValue()),
                         targetParams,
                         match.methodType().stringValue(),
-                        false,
-                        candidate.phase(),
-                        candidate.order()));
+                        false));
     }
 
     private Resolution resolveStatic(
@@ -112,13 +95,12 @@ final class HookResolver {
         var params = signature.params();
         var matches = staticMatches(targetMethods, params);
         if (matches.isEmpty() && candidate.phase() == MethodHook.Phase.EXIT) {
-            var stripped = paramsWithoutLast(params);
+            var stripped = signature.withoutLastParameter().params();
             if (!stripped.equals(params)) {
                 var candidates = staticMatches(targetMethods, stripped);
                 if (candidates.size() == 1
                         && hasValidExtraParameter(
-                                candidate.hookDescriptor(),
-                                candidates.getFirst().descriptor())) {
+                                signature, candidates.getFirst().descriptor())) {
                     matches = candidates;
                 }
             }
@@ -133,16 +115,7 @@ final class HookResolver {
         }
         return new Resolution.Resolved(
                 target.className(),
-                new MethodHook(
-                        candidate.hookClass(),
-                        candidate.hookMethod(),
-                        candidate.hookDescriptor(),
-                        List.of(target.methodName()),
-                        target.params(),
-                        target.descriptor(),
-                        true,
-                        candidate.phase(),
-                        candidate.order()));
+                candidate.hook(List.of(target.methodName()), target.params(), target.descriptor(), true));
     }
 
     private static boolean isZombieTarget(String className) {
@@ -181,18 +154,13 @@ final class HookResolver {
         return index;
     }
 
-    private static boolean hasValidExtraParameter(String hookDescriptor, String targetDescriptor) {
-        var hook = MethodSignature.parse(hookDescriptor);
+    private static boolean hasValidExtraParameter(MethodSignature hook, String targetDescriptor) {
         var extra = hook.lastParameterType().orElse("");
         var targetReturn = MethodSignature.parse(targetDescriptor).returnType();
         if (hook.returnsVoid()) {
             return extra.equals(THROWABLE_DESCRIPTOR);
         }
         return extra.equals(targetReturn) && hook.returnType().equals(targetReturn);
-    }
-
-    private static String paramsWithoutLast(String params) {
-        return MethodSignature.parse(params + "V").paramsWithoutLast();
     }
 
     private static List<String> targetMethods(MethodHook.Phase phase, String remainder) {

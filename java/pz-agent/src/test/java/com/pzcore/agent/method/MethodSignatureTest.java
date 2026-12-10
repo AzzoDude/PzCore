@@ -49,9 +49,13 @@ class MethodSignatureTest {
 
     @Test
     void stripsLastParameter() {
-        assertEquals("(I)", MethodSignature.parse("(ILjava/lang/String;)V").paramsWithoutLast());
-        assertEquals("()", MethodSignature.parse("(I)V").paramsWithoutLast());
-        assertEquals("()", MethodSignature.parse("()V").paramsWithoutLast());
+        assertEquals(
+                "(I)V",
+                MethodSignature.parse("(ILjava/lang/String;)V")
+                        .withoutLastParameter()
+                        .descriptor());
+        assertEquals("()", MethodSignature.parse("(I)V").withoutLastParameter().params());
+        assertEquals("()V", MethodSignature.parse("()V").withoutLastParameter().descriptor());
     }
 
     @Test

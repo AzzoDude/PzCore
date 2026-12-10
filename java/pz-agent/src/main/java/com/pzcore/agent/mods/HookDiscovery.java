@@ -22,6 +22,8 @@ final class HookDiscovery {
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final int MAX_CLASS_BYTES = 1 << 20;
     private static final String CLASS_SUFFIX = ".class";
+    private static final byte[] ON_ENTER = "onEnter".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] ON_EXIT = "onExit".getBytes(StandardCharsets.UTF_8);
 
     private HookDiscovery() {}
 
@@ -33,7 +35,22 @@ final class HookDiscovery {
             String hookDescriptor,
             MethodHook.Phase phase,
             String remainder,
-            int order) {}
+            int order) {
+        /** This candidate bound to a resolved target. */
+        MethodHook hook(
+                List<String> targetMethods, String targetParams, String targetDescriptor, boolean targetStatic) {
+            return new MethodHook(
+                    hookClass,
+                    hookMethod,
+                    hookDescriptor,
+                    targetMethods,
+                    targetParams,
+                    targetDescriptor,
+                    targetStatic,
+                    phase,
+                    order);
+        }
+    }
 
     private record HookName(MethodHook.Phase phase, String remainder) {}
 
@@ -49,7 +66,7 @@ final class HookDiscovery {
                 }
                 var hookClass = name.substring(0, name.length() - CLASS_SUFFIX.length());
                 if (entry.getSize() > MAX_CLASS_BYTES) {
-                    skipped.add(new LoadedMods.Skipped(jar, hookClass, "", "", "class too large"));
+                    skip(skipped, jar, hookClass, "", "", "class too large");
                     continue;
                 }
                 byte[] bytes;
@@ -57,7 +74,7 @@ final class HookDiscovery {
                     bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
                 }
                 if (bytes.length > MAX_CLASS_BYTES) {
-                    skipped.add(new LoadedMods.Skipped(jar, hookClass, "", "", "class too large"));
+                    skip(skipped, jar, hookClass, "", "", "class too large");
                     continue;
                 }
                 if (!mightDeclareHook(bytes)) {
@@ -66,7 +83,7 @@ final class HookDiscovery {
                 discoverClass(jar, hookClass, bytes, candidates, skipped);
             }
         } catch (java.io.IOException | RuntimeException e) {
-            skipped.add(new LoadedMods.Skipped(jar, "", "", "", e.getClass().getName()));
+            skip(skipped, jar, "", "", "", e.getClass().getName());
         }
         return candidates;
     }
@@ -77,8 +94,7 @@ final class HookDiscovery {
         try {
             model = CLASS_FILE.parse(bytes);
         } catch (Throwable t) {
-            skipped.add(
-                    new LoadedMods.Skipped(jar, hookClass, "", "", t.getClass().getName()));
+            skip(skipped, jar, hookClass, "", "", t.getClass().getName());
             return;
         }
         var publicClass = model.flags().has(AccessFlag.PUBLIC);
@@ -91,17 +107,17 @@ final class HookDiscovery {
             }
             var descriptor = method.methodType().stringValue();
             if (!publicClass) {
-                skipped.add(
-                        new LoadedMods.Skipped(jar, hookClass, methodName, descriptor, "hook class must be public"));
+                skip(skipped, jar, hookClass, methodName, descriptor, "hook class must be public");
                 continue;
             }
             if (!isHookMethod(method, descriptor, hookName.phase())) {
-                skipped.add(new LoadedMods.Skipped(
+                skip(
+                        skipped,
                         jar,
                         hookClass,
                         methodName,
                         descriptor,
-                        methodName + " must be public static with a supported signature"));
+                        methodName + " must be public static with a supported signature");
                 continue;
             }
             candidates.add(new Candidate(
@@ -125,12 +141,21 @@ final class HookDiscovery {
         return 0;
     }
 
-    private static boolean mightDeclareHook(byte[] bytes) {
-        return contains(bytes, "onEnter") || contains(bytes, "onExit");
+    private static void skip(
+            List<LoadedMods.Skipped> skipped,
+            Path jar,
+            String hookClass,
+            String hookMethod,
+            String descriptor,
+            String reason) {
+        skipped.add(new LoadedMods.Skipped(jar, hookClass, hookMethod, descriptor, reason));
     }
 
-    private static boolean contains(byte[] bytes, String text) {
-        var needle = text.getBytes(StandardCharsets.UTF_8);
+    private static boolean mightDeclareHook(byte[] bytes) {
+        return contains(bytes, ON_ENTER) || contains(bytes, ON_EXIT);
+    }
+
+    private static boolean contains(byte[] bytes, byte[] needle) {
         for (var i = 0; i <= bytes.length - needle.length; i++) {
             var match = true;
             for (var j = 0; j < needle.length; j++) {

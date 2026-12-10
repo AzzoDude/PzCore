@@ -22,6 +22,7 @@ import java.util.zip.ZipFile;
  */
 public final class GameJar implements AutoCloseable {
     static final int TARGET_VERSION = 25;
+    private static final String CLASS_SUFFIX = ".class";
 
     private final Path path;
     private final ZipFile zip;
@@ -103,20 +104,24 @@ public final class GameJar implements AutoCloseable {
         zip.close();
     }
 
+    private record VersionedEntry(int version, String entryName) {}
+
     static Map<String, String> effectiveEntries(Iterable<String> names) {
-        var versions = new HashMap<String, Integer>();
-        var entries = new TreeMap<String, String>();
+        var best = new HashMap<String, VersionedEntry>();
         for (var name : names) {
-            if (!name.endsWith(".class") || name.endsWith("/module-info.class") || name.equals("module-info.class")) {
+            if (!name.endsWith(CLASS_SUFFIX)
+                    || name.endsWith("/module-info.class")
+                    || name.equals("module-info.class")) {
                 continue;
             }
+            int version;
+            String className;
             if (name.startsWith("META-INF/versions/")) {
                 var rest = name.substring("META-INF/versions/".length());
                 var slash = rest.indexOf('/');
                 if (slash < 0) {
                     continue;
                 }
-                int version;
                 try {
                     version = Integer.parseInt(rest.substring(0, slash));
                 } catch (NumberFormatException _) {
@@ -125,19 +130,20 @@ public final class GameJar implements AutoCloseable {
                 if (version > TARGET_VERSION) {
                     continue;
                 }
-                var className = rest.substring(slash + 1, rest.length() - ".class".length());
-                var previous = versions.get(className);
-                if (previous == null || version > previous) {
-                    versions.put(className, version);
-                    entries.put(className, name);
-                }
-            } else if (!name.startsWith("META-INF/")) {
-                var className = name.substring(0, name.length() - ".class".length());
-                if (!versions.containsKey(className)) {
-                    entries.put(className, name);
-                }
+                className = rest.substring(slash + 1, rest.length() - CLASS_SUFFIX.length());
+            } else if (name.startsWith("META-INF/")) {
+                continue;
+            } else {
+                version = 0;
+                className = name.substring(0, name.length() - CLASS_SUFFIX.length());
+            }
+            var previous = best.get(className);
+            if (previous == null || version > previous.version()) {
+                best.put(className, new VersionedEntry(version, name));
             }
         }
+        var entries = new TreeMap<String, String>();
+        best.forEach((className, entry) -> entries.put(className, entry.entryName()));
         return entries;
     }
 }

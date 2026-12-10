@@ -17,7 +17,9 @@ public record MethodSignature(MethodTypeDesc type, List<String> parameterTypes) 
             throw new IllegalArgumentException("type is required");
         }
         parameterTypes = parameterTypes == null
-                ? type.parameterList().stream().map(desc -> desc.descriptorString()).toList()
+                ? type.parameterList().stream()
+                        .map(desc -> desc.descriptorString())
+                        .toList()
                 : List.copyOf(parameterTypes);
     }
 

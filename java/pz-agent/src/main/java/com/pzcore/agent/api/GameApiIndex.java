@@ -66,9 +66,7 @@ public final class GameApiIndex {
                 }
                 var className = name.substring(0, name.length() - ".class".length());
                 for (var target : methodsOf(bytes, className)) {
-                    bySignature
-                            .computeIfAbsent(target.methodName() + target.params(), key -> new ArrayList<>())
-                            .add(target);
+                    add(bySignature, target);
                 }
             }
         }
@@ -101,11 +99,15 @@ public final class GameApiIndex {
     public static GameApiIndex of(List<TargetMethod> methods) {
         var bySignature = new HashMap<String, List<TargetMethod>>();
         for (var method : methods) {
-            bySignature
-                    .computeIfAbsent(method.methodName() + method.params(), key -> new ArrayList<>())
-                    .add(method);
+            add(bySignature, method);
         }
         return new GameApiIndex(bySignature);
+    }
+
+    private static void add(Map<String, List<TargetMethod>> bySignature, TargetMethod target) {
+        bySignature
+                .computeIfAbsent(target.methodName() + target.params(), key -> new ArrayList<>())
+                .add(target);
     }
 
     public List<TargetMethod> find(List<String> methodNames, String params) {

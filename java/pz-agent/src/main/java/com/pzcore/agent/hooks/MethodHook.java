@@ -51,7 +51,11 @@ public record MethodHook(
 
     /** Classification of this hook, derived once from its phase and signature. */
     public Kind kind() {
-        var signature = hookSignature();
+        return kind(hookSignature());
+    }
+
+    /** Classification of this hook for an already-parsed {@code signature} of its descriptor. */
+    public Kind kind(MethodSignature signature) {
         return switch (phase) {
             case ENTER -> signature.returnType().equals("Z") ? Kind.ENTER_CANCEL : Kind.ENTER;
             case EXIT -> {

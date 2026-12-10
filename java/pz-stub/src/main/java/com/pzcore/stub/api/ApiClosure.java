@@ -58,8 +58,7 @@ public final class ApiClosure {
             }
         }
 
-        while (!queue.isEmpty()) {
-            var name = queue.remove();
+        for (var name = queue.poll(); name != null; name = queue.poll()) {
             var bytes = jar.read(name);
             if (bytes.isEmpty()) {
                 continue;
