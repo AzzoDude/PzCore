@@ -1,5 +1,6 @@
 plugins {
-    application
+    `java-gradle-plugin`
+    `maven-publish`
     alias(libs.plugins.spotless)
     alias(libs.plugins.errorprone)
 }
@@ -17,11 +18,6 @@ java {
     }
 }
 
-application {
-    applicationName = "pzstub"
-    mainClass = "com.pzcore.stub.Main"
-}
-
 dependencies {
     "errorprone"(libs.errorprone.core)
 
@@ -30,11 +26,24 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+gradlePlugin {
+    website.set("https://github.com/AzzoDude/PzCore")
+    vcsUrl.set("https://github.com/AzzoDude/PzCore")
+    plugins {
+        create("pzStub") {
+            id = "com.pzcore.stub"
+            displayName = "PzCore zombie stub harvester"
+            description =
+                "Generates zombie.jar API stubs from a local Project Zomboid install for compile-time use in the IDE"
+            implementationClass = "com.pzcore.stub.gradle.PzStubPlugin"
+            tags.set(listOf("pzcore", "project-zomboid", "stubs"))
+        }
+    }
+}
+
 tasks.jar {
-    archiveFileName = "pzstub.jar"
     manifest {
         attributes(
-            "Main-Class" to "com.pzcore.stub.Main",
             "Implementation-Title" to "pzstub",
             "Implementation-Version" to project.version,
             "Implementation-Vendor" to "PzCore",

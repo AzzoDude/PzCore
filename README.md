@@ -23,3 +23,24 @@ public static void onExitRenderBackground(MainScreenState self) {
 - Static game methods are resolved by a one-time index of the game jar. If the launcher keeps
   `projectzomboid.jar` off `java.class.path`, point the agent at it with
   `-Dpzcore.gameJar=<path>`.
+
+## Zombie stubs for your IDE (Gradle plugin)
+
+Mods compile against game (`zombie.*`) classes that don't exist outside the game jar. The
+`pz-stub` Gradle plugin harvests code-free API stubs from your local Project Zomboid install
+into `build/generated/pzcore-stubs/zombie.jar` and puts them on the compile classpath, so the
+classes are available in your IDE after a sync + build:
+
+```kotlin
+plugins {
+    java
+    id("com.pzcore.stub") version "0.1.0" // publish mavenLocal from this repo, or includeBuild
+}
+
+pzStub {
+    gameDir.set("/path/to/ProjectZomboid") // optional: auto-detected (Steam/GOG), or PZ_GAME_DIR / -Ppzcore.gameDir
+}
+```
+
+Run `./gradlew generateZombieStubs` once (it also runs before `compileJava`); it regenerates
+only when the game jar's SHA-256 changes.
