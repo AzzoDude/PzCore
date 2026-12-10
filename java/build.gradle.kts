@@ -18,10 +18,6 @@ subprojects {
             options.release = 25
             options.encoding = "UTF-8"
             options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
-            if (name == "compileJmhJava") {
-                // JMH generated benchmark harness code uses Thread.yield() intentionally.
-                options.errorprone.disable("ThreadPriorityCheck")
-            }
         }
 
         tasks.withType<AbstractArchiveTask>().configureEach {
@@ -42,6 +38,15 @@ subprojects {
 
         tasks.named("forbiddenApisTest") {
             enabled = false
+        }
+    }
+
+    plugins.withId("net.ltgt.errorprone") {
+        tasks.withType<JavaCompile>().configureEach {
+            if (name == "compileJmhJava") {
+                // JMH generated benchmark harness code uses Thread.yield() intentionally.
+                options.errorprone.disable("ThreadPriorityCheck")
+            }
         }
     }
 
