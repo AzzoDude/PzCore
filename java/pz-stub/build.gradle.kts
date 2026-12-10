@@ -28,8 +28,8 @@ dependencies {
 }
 
 gradlePlugin {
-    website.set("https://github.com/AzzoDude/PzCore")
-    vcsUrl.set("https://github.com/AzzoDude/PzCore")
+    website.set("https://github.com/ChaoswareHQ/PzCore")
+    vcsUrl.set("https://github.com/ChaoswareHQ/PzCore")
     plugins {
         create("pzStub") {
             id = "com.chaoswarehq.pz-stub"
