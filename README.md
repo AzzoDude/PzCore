@@ -24,6 +24,15 @@ public static void onExitRenderBackground(MainScreenState self) {
 - Static game methods are resolved by a one-time index of the game jar. If the launcher keeps
   `projectzomboid.jar` off `java.class.path`, point the agent at it with
   `-Dpzcore.gameJar=<path>`.
+- A cancelling `onEnter` hook (returns `boolean`) short-circuits the remaining enter hooks and
+  skips the original method, returning its default value.
+- Constructors and static initializers (`<init>`, `<clinit>`) are never hooked.
+- Hook parameters are copies. Changing them does not change the target method's locals; use the
+  game's own setters or a value-returning exit hook.
+- Exit hooks also run on the exception path. Only hooks whose last parameter is `Throwable`
+  receive the exception.
+- `public static final int ORDER` in the hook class sets hook order (lower runs first);
+  identical hooks are registered once.
 
 Mod jars are loaded unsigned by default. The agent logs `signed` or `unsigned` per jar and never
 loads a jar whose signature is invalid. Require signatures with

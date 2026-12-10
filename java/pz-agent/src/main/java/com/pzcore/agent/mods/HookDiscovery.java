@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipFile;
 
 /**
@@ -60,8 +61,12 @@ final class HookDiscovery {
     record Result(List<Candidate> candidates, List<LoadedMods.Skipped> skipped) {}
 
     static Result discover(Path jar) {
+        return discover(jar, new AtomicLong(Long.MAX_VALUE));
+    }
+
+    static Result discover(Path jar, AtomicLong budget) {
         var skipped = new ArrayList<LoadedMods.Skipped>();
-        var candidates = discover(jar, skipped);
+        var candidates = discover(jar, skipped, MAX_ENTRIES_PER_JAR, MAX_INFLATED_BYTES_PER_JAR, budget);
         return new Result(List.copyOf(candidates), List.copyOf(skipped));
     }
 
@@ -70,6 +75,11 @@ final class HookDiscovery {
     }
 
     static List<Candidate> discover(Path jar, List<LoadedMods.Skipped> skipped, int maxEntries, long maxInflatedBytes) {
+        return discover(jar, skipped, maxEntries, maxInflatedBytes, new AtomicLong(Long.MAX_VALUE));
+    }
+
+    static List<Candidate> discover(
+            Path jar, List<LoadedMods.Skipped> skipped, int maxEntries, long maxInflatedBytes, AtomicLong budget) {
         var candidates = new ArrayList<Candidate>();
         try (var file = new ZipFile(jar.toFile())) {
             var entries = file.entries();
@@ -97,6 +107,10 @@ final class HookDiscovery {
                 inflated += bytes.length;
                 if (inflated > maxInflatedBytes) {
                     skip(skipped, jar, "", "", "", "jar inflates to more than " + maxInflatedBytes + " bytes");
+                    break;
+                }
+                if (budget.addAndGet(-bytes.length) < 0) {
+                    skip(skipped, jar, "", "", "", "total inflated bytes exceeded");
                     break;
                 }
                 if (bytes.length > MAX_CLASS_BYTES) {

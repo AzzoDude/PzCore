@@ -11,9 +11,12 @@ import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.Manifest;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -103,6 +106,48 @@ class StubWriterTest {
         var changed = TestJar.write(temp.resolve("changed.jar"), ROOT + ".class", MIDDLE + ".class");
 
         assertFalse(new StubWriter(changed).isCurrent(output));
+    }
+
+    @Test
+    void writesFullScopeManifest() throws IOException {
+        var source = TestJar.write(temp.resolve("game.jar"), ROOT + ".class");
+        var output = temp.resolve("full.jar");
+        var writer = new StubWriter(source);
+
+        writer.write(Set.of(ROOT), StubWriter.SCOPE_FULL, output);
+
+        assertTrue(writer.isCurrent(output, StubWriter.SCOPE_FULL));
+        assertFalse(writer.isCurrent(output, StubWriter.SCOPE));
+    }
+
+    @Test
+    void writesGameVersionAndRevision() throws IOException {
+        var source = writeJar(
+                temp.resolve("game.jar"),
+                Map.of(
+                        ROOT + ".class", TestJar.readClass(ROOT + ".class"),
+                        GameInfo.CORE_CLASS + ".class", CoreFixture.coreClass()));
+        var output = temp.resolve("zombie.jar");
+
+        new StubWriter(source).write(Set.of(ROOT), output);
+
+        try (var zip = new ZipFile(output.toFile())) {
+            var manifest = new Manifest(zip.getInputStream(zip.getEntry("META-INF/MANIFEST.MF")));
+            assertEquals("42.23.0-RC2", manifest.getMainAttributes().getValue("Implementation-Version"));
+            assertEquals("a394c913e1", manifest.getMainAttributes().getValue("PzCore-Game-Revision"));
+        }
+    }
+
+    private static Path writeJar(Path target, Map<String, byte[]> entries) throws IOException {
+        try (var out = Files.newOutputStream(target);
+                var zip = new ZipOutputStream(out)) {
+            for (var entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue());
+                zip.closeEntry();
+            }
+        }
+        return target;
     }
 
     @Test

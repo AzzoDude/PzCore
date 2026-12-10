@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -25,6 +26,9 @@ import java.util.function.Supplier;
 public final class ModLoader {
     /** Discovery runs in parallel at or above this many jars. */
     private static final int PARALLEL_JARS = 4;
+
+    /** Shared inflation budget for one scan of a mods tree; each jar also has its own cap. */
+    private static final long MAX_TOTAL_INFLATED_BYTES = 256L << 20;
 
     private ModLoader() {}
 
@@ -61,7 +65,7 @@ public final class ModLoader {
             jarPaths = List.of();
         }
 
-        var discoveries = discoverAll(jarPaths);
+        var discoveries = discoverAll(jarPaths, new AtomicLong(MAX_TOTAL_INFLATED_BYTES));
         var resolver = new HookResolver(new SystemClassModelSource(), indexSupplier);
         for (var i = 0; i < jarPaths.size(); i++) {
             var discovery = discoveries.get(i);
@@ -94,15 +98,17 @@ public final class ModLoader {
     }
 
     /** Discovers every jar (in parallel for many jars), preserving jar order in the results. */
-    private static List<HookDiscovery.Result> discoverAll(List<Path> jarPaths) {
+    private static List<HookDiscovery.Result> discoverAll(List<Path> jarPaths, AtomicLong budget) {
         if (jarPaths.size() < PARALLEL_JARS) {
-            return jarPaths.stream().map(HookDiscovery::discover).toList();
+            return jarPaths.stream()
+                    .map(jar -> HookDiscovery.discover(jar, budget))
+                    .toList();
         }
         var workers = Math.min(Runtime.getRuntime().availableProcessors(), jarPaths.size());
         try (var pool = Executors.newFixedThreadPool(workers)) {
             var futures = new ArrayList<Future<HookDiscovery.Result>>(jarPaths.size());
             for (var jar : jarPaths) {
-                futures.add(pool.submit(() -> HookDiscovery.discover(jar)));
+                futures.add(pool.submit(() -> HookDiscovery.discover(jar, budget)));
             }
             var discoveries = new ArrayList<HookDiscovery.Result>(futures.size());
             for (var i = 0; i < futures.size(); i++) {

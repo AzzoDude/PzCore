@@ -23,7 +23,8 @@ import java.util.zip.ZipOutputStream;
  */
 public final class StubWriter {
     static final int FORMAT = 1;
-    static final String SCOPE = "signature-closure";
+    public static final String SCOPE = "signature-closure";
+    public static final String SCOPE_FULL = "full";
 
     private static final ClassFile CLASS_FILE = ClassFile.of();
     private static final String MANIFEST_ENTRY = "META-INF/MANIFEST.MF";
@@ -42,6 +43,10 @@ public final class StubWriter {
     }
 
     public boolean isCurrent(Path output) throws IOException {
+        return isCurrent(output, SCOPE);
+    }
+
+    public boolean isCurrent(Path output, String scope) throws IOException {
         if (!Files.isRegularFile(output)) {
             return false;
         }
@@ -52,15 +57,19 @@ public final class StubWriter {
             }
             var attributes = manifest.getMainAttributes();
             return Integer.toString(FORMAT).equals(attributes.getValue("PzCore-Stub-Format"))
-                    && SCOPE.equals(attributes.getValue("PzCore-Stub-Scope"))
+                    && scope.equals(attributes.getValue("PzCore-Stub-Scope"))
                     && sha256().equals(attributes.getValue("PzCore-Game-SHA256"));
         }
     }
 
     public Summary write(Set<String> classNames, Path output) throws IOException {
+        return write(classNames, SCOPE, output);
+    }
+
+    public Summary write(Set<String> classNames, String scope, Path output) throws IOException {
         var jar = shared != null ? shared : GameJar.open(path);
         try {
-            return writeWith(jar, classNames, output);
+            return writeWith(jar, classNames, scope, output);
         } finally {
             if (shared == null) {
                 jar.close();
@@ -68,7 +77,7 @@ public final class StubWriter {
         }
     }
 
-    private Summary writeWith(GameJar gameJar, Set<String> classNames, Path output) throws IOException {
+    private Summary writeWith(GameJar gameJar, Set<String> classNames, String scope, Path output) throws IOException {
         var sha256 = gameJar.sha256();
         var stubs = new TreeMap<String, byte[]>();
         var classMajor = 0;
@@ -88,7 +97,8 @@ public final class StubWriter {
                                     MethodTransform.dropping(element -> element instanceof CodeAttribute))));
         }
 
-        var manifest = new StubManifest()
+        var info = GameInfo.read(gameJar);
+        var manifestBuilder = new StubManifest()
                 .put("Manifest-Version", "1.0")
                 .put("Created-By", createdBy())
                 .put("Implementation-Title", "Project Zomboid API Stubs")
@@ -96,11 +106,17 @@ public final class StubWriter {
                 .put("Specification-Title", "Project Zomboid")
                 .put("Automatic-Module-Name", "pzcore.stubs")
                 .put("PzCore-Stub-Format", Integer.toString(FORMAT))
-                .put("PzCore-Stub-Scope", SCOPE)
+                .put("PzCore-Stub-Scope", scope)
                 .put("PzCore-Stub-Classes", Integer.toString(stubs.size()))
                 .put("PzCore-Class-Major", Integer.toString(classMajor))
-                .put("PzCore-Game-SHA256", sha256)
-                .toBytes();
+                .put("PzCore-Game-SHA256", sha256);
+        if (!info.version().isEmpty()) {
+            manifestBuilder.put("Implementation-Version", info.version());
+        }
+        if (!info.revision().isEmpty()) {
+            manifestBuilder.put("PzCore-Game-Revision", info.revision());
+        }
+        var manifest = manifestBuilder.toBytes();
 
         try (var out = Files.newOutputStream(output);
                 var jar = new ZipOutputStream(out)) {

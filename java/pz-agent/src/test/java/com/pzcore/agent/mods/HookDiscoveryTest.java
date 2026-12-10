@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,22 @@ class HookDiscoveryTest {
 
         assertTrue(candidates.isEmpty());
         assertFalse(skipped.isEmpty());
+    }
+
+    @Test
+    void stopsWhenTotalBudgetIsExhausted() throws IOException {
+        var first = writeEntry(new byte[800], "com/pzcore/fixture/First.class");
+        var second = writeEntry(new byte[800], "com/pzcore/fixture/Second.class");
+        var budget = new AtomicLong(1000);
+
+        var skippedFirst = new ArrayList<LoadedMods.Skipped>();
+        var skippedSecond = new ArrayList<LoadedMods.Skipped>();
+
+        HookDiscovery.discover(first, skippedFirst, 100, Long.MAX_VALUE, budget);
+        HookDiscovery.discover(second, skippedSecond, 100, Long.MAX_VALUE, budget);
+
+        assertTrue(skippedFirst.isEmpty());
+        assertTrue(skippedSecond.stream().anyMatch(skip -> skip.reason().contains("total inflated")));
     }
 
     private Path writeJar(String... classes) throws IOException {
