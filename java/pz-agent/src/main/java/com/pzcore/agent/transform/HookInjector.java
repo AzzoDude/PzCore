@@ -18,6 +18,7 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -44,47 +45,98 @@ public final class HookInjector {
     /** Returns the transformed class bytes, or {@code null} when no method changed. */
     byte[] inject(String className, byte[] bytes, List<MethodHook> hooks) {
         var model = CLASS_FILE.parse(bytes);
+        var prepared = hooks.stream().map(PreparedHook::of).toList();
+        var matched = new IdentityHashMap<MethodModel, List<PreparedHook>>();
         var state = new InjectionState();
-        var transform = ClassTransform.transformingMethods((builder, element) -> {
-            if (!(element instanceof CodeModel code)) {
-                builder.with(element);
-                return;
-            }
-            var method = code.parent().orElse(null);
-            var methodHooks = method == null ? List.<MethodHook>of() : matchingHooks(hooks, method);
-            if (methodHooks.isEmpty()) {
-                builder.with(code);
-                return;
-            }
-            builder.transformCode(code, injector(className, method, methodHooks, state));
-        });
+        // The predicate matches on method headers only, so unmatched methods pass through
+        // without their code being parsed; the transform then only visits matched bodies.
+        var transform = ClassTransform.transformingMethods(
+                method -> {
+                    var methodHooks = matching(prepared, method);
+                    if (methodHooks.isEmpty()) {
+                        return false;
+                    }
+                    matched.put(method, methodHooks);
+                    return true;
+                },
+                (builder, element) -> {
+                    if (!(element instanceof CodeModel code)) {
+                        builder.with(element);
+                        return;
+                    }
+                    var method = code.parent().orElse(null);
+                    var methodHooks = method == null ? null : matched.get(method);
+                    if (methodHooks == null || methodHooks.isEmpty()) {
+                        builder.with(code);
+                        return;
+                    }
+                    builder.transformCode(code, injector(className, method, methodHooks, state));
+                });
         var transformed = CLASS_FILE.transformClass(model, transform);
         return state.changed ? transformed : null;
     }
 
-    static List<MethodHook> matchingHooks(List<MethodHook> hooks, MethodModel method) {
+    /**
+     * Hooks matching a method header (name, static-ness, parameters, descriptor). Cheap
+     * checks run first; the descriptor string is only inspected on a name hit.
+     */
+    private static List<PreparedHook> matching(List<PreparedHook> prepared, MethodModel method) {
         var name = method.methodName().stringValue();
         if (name.startsWith("<")) {
             return List.of();
         }
+        var byName = new ArrayList<PreparedHook>();
+        for (var hook : prepared) {
+            if (hook.hook().targetMethods().contains(name)) {
+                byName.add(hook);
+            }
+        }
+        if (byName.isEmpty()) {
+            return List.of();
+        }
         var descriptor = method.methodType().stringValue();
-        var params = MethodSignature.parse(descriptor).params();
+        var params = descriptor.substring(0, descriptor.indexOf(')') + 1);
         var isStatic = method.flags().has(AccessFlag.STATIC);
-        return hooks.stream()
-                .filter(hook -> hook.targetMethods().contains(name))
-                .filter(hook -> hook.targetParams().equals(params))
-                .filter(hook -> hook.targetStatic() == isStatic)
-                .filter(hook -> hook.targetDescriptor().isEmpty()
-                        || hook.targetDescriptor().equals(descriptor))
-                .toList();
+        var result = new ArrayList<PreparedHook>(byName.size());
+        for (var hook : byName) {
+            var target = hook.hook();
+            if (target.targetStatic() == isStatic
+                    && target.targetParams().equals(params)
+                    && (target.targetDescriptor().isEmpty()
+                            || target.targetDescriptor().equals(descriptor))) {
+                result.add(hook);
+            }
+        }
+        return result;
     }
 
-    private CodeTransform injector(String className, MethodModel method, List<MethodHook> hooks, InjectionState state) {
+    private CodeTransform injector(
+            String className, MethodModel method, List<PreparedHook> hooks, InjectionState state) {
         return new Injector(logger, className, method, hooks, state);
     }
 
-    /** A hook bound to one method, classified and validated once when the method is captured. */
-    private record HookCall(MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc, boolean valid) {}
+    /** A hook with its signature parsed and classified once per class transform. */
+    private record PreparedHook(MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc) {
+        static PreparedHook of(MethodHook hook) {
+            var signature = hook.hookSignature();
+            return new PreparedHook(hook, hook.kind(signature), signature.type());
+        }
+    }
+
+    /** A prepared hook bound to one method, validated once when the method is captured. */
+    private record HookCall(PreparedHook prepared, boolean valid) {
+        MethodHook hook() {
+            return prepared.hook();
+        }
+
+        MethodHook.Kind kind() {
+            return prepared.kind();
+        }
+
+        MethodTypeDesc typeDesc() {
+            return prepared.typeDesc();
+        }
+    }
 
     /** Whether any method was rewritten during a transform. */
     private static final class InjectionState {
@@ -126,7 +178,7 @@ public final class HookInjector {
         private final AgentLogger logger;
         private final String className;
         private final MethodModel method;
-        private final List<MethodHook> hooks;
+        private final List<PreparedHook> hooks;
         private final InjectionState state;
 
         private boolean started;
@@ -137,7 +189,7 @@ public final class HookInjector {
                 AgentLogger logger,
                 String className,
                 MethodModel method,
-                List<MethodHook> hooks,
+                List<PreparedHook> hooks,
                 InjectionState state) {
             this.logger = logger;
             this.className = className;
@@ -226,9 +278,9 @@ public final class HookInjector {
 
             var enters = new ArrayList<HookCall>();
             var exits = new ArrayList<HookCall>();
-            for (var hook : hooks) {
-                var call = hookCall(hook, base, returnKind, returnDescriptor);
-                if (hook.phase() == MethodHook.Phase.ENTER) {
+            for (var prepared : hooks) {
+                var call = hookCall(prepared, base, returnKind, returnDescriptor);
+                if (prepared.hook().phase() == MethodHook.Phase.ENTER) {
                     enters.add(call);
                 } else {
                     exits.add(call);
@@ -245,24 +297,22 @@ public final class HookInjector {
                     List.copyOf(exits));
         }
 
-        private HookCall hookCall(MethodHook hook, MethodSignature base, TypeKind returnKind, String returnDescriptor) {
-            var signature = hook.hookSignature();
-            var kind = hook.kind(signature);
-            var valid = switch (kind) {
+        private HookCall hookCall(
+                PreparedHook prepared, MethodSignature base, TypeKind returnKind, String returnDescriptor) {
+            var descriptor = prepared.hook().hookDescriptor();
+            var valid = switch (prepared.kind()) {
                 case EXIT_RETURN ->
                     returnKind != TypeKind.VOID
-                            && hook.hookDescriptor()
-                                    .equals(base.appendParameter(returnDescriptor)
-                                            .withReturn(returnDescriptor)
-                                            .descriptor());
-                case EXIT_THROWN ->
-                    hook.hookDescriptor()
-                            .equals(base.appendParameter(THROWABLE_DESCRIPTOR)
-                                    .withReturn("V")
+                            && descriptor.equals(base.appendParameter(returnDescriptor)
+                                    .withReturn(returnDescriptor)
                                     .descriptor());
+                case EXIT_THROWN ->
+                    descriptor.equals(base.appendParameter(THROWABLE_DESCRIPTOR)
+                            .withReturn("V")
+                            .descriptor());
                 default -> true;
             };
-            return new HookCall(hook, kind, signature.type(), valid);
+            return new HookCall(prepared, valid);
         }
 
         private void emitEnters(CodeBuilder builder) {

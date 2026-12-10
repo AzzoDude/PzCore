@@ -10,6 +10,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.jar.JarFile;
 
 /**
@@ -44,17 +48,95 @@ public final class GameApiIndex {
         }
     }
 
+    /**
+     * Reading and parsing fan out across cores only for large indexes (many classes and many
+     * megabytes); below that, thread and random-access overheads lose to sequential streaming.
+     * Merge order is preserved either way.
+     */
+    private static final int PARALLEL_MIN_ENTRIES = 512;
+
+    private static final long PARALLEL_MIN_BYTES = 8L << 20;
+
+    private record EntryRef(String className, String entryName, long size) {}
+
     public static GameApiIndex fromJar(Path jar) throws IOException {
-        var bySignature = new HashMap<String, List<TargetMethod>>();
+        List<EntryRef> refs;
         try (var file = new JarFile(jar.toFile())) {
-            var entries = file.entries();
-            while (entries.hasMoreElements()) {
-                var entry = entries.nextElement();
-                var name = entry.getName();
-                if (!name.startsWith("zombie/") || !name.endsWith(".class") || name.startsWith("META-INF/")) {
-                    continue;
-                }
-                if (entry.getSize() > MAX_CLASS_BYTES) {
+            refs = zombieEntries(file);
+        }
+        var parsed = parseEntries(jar, refs);
+        var bySignature = new HashMap<String, List<TargetMethod>>();
+        for (var targets : parsed) {
+            for (var target : targets) {
+                add(bySignature, target);
+            }
+        }
+        return new GameApiIndex(bySignature);
+    }
+
+    private static List<EntryRef> zombieEntries(JarFile file) {
+        var refs = new ArrayList<EntryRef>();
+        var entries = file.entries();
+        while (entries.hasMoreElements()) {
+            var entry = entries.nextElement();
+            var name = entry.getName();
+            if (!name.startsWith("zombie/") || !name.endsWith(".class") || name.startsWith("META-INF/")) {
+                continue;
+            }
+            if (entry.getSize() > MAX_CLASS_BYTES) {
+                continue;
+            }
+            refs.add(new EntryRef(name.substring(0, name.length() - ".class".length()), name, entry.getSize()));
+        }
+        return refs;
+    }
+
+    /**
+     * Reads and parses the given entries. Large jars are split into contiguous slices, one
+     * task per core, each with its own {@link JarFile}; results merge in entry order.
+     */
+    private static List<List<TargetMethod>> parseEntries(Path jar, List<EntryRef> refs) throws IOException {
+        var totalBytes = refs.stream().mapToLong(EntryRef::size).sum();
+        if (refs.size() < PARALLEL_MIN_ENTRIES || totalBytes < PARALLEL_MIN_BYTES) {
+            return List.of(parseSlice(jar, refs));
+        }
+        var workers = Math.min(Runtime.getRuntime().availableProcessors(), refs.size());
+        var sliceSize = (refs.size() + workers - 1) / workers;
+        try (ExecutorService pool = Executors.newFixedThreadPool(workers)) {
+            var futures = new ArrayList<Future<List<TargetMethod>>>();
+            for (var from = 0; from < refs.size(); from += sliceSize) {
+                var slice = refs.subList(from, Math.min(refs.size(), from + sliceSize));
+                futures.add(pool.submit(() -> parseSlice(jar, slice)));
+            }
+            var parsed = new ArrayList<List<TargetMethod>>(futures.size());
+            for (var future : futures) {
+                parsed.add(await(future));
+            }
+            return parsed;
+        }
+    }
+
+    private static List<TargetMethod> await(Future<List<TargetMethod>> future) throws IOException {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted while indexing game jar", e);
+        } catch (ExecutionException e) {
+            var cause = e.getCause();
+            if (cause instanceof IOException ioException) {
+                throw ioException;
+            }
+            throw new IOException("failed to index game jar", cause);
+        }
+    }
+
+    private static List<TargetMethod> parseSlice(Path jar, List<EntryRef> refs) throws IOException {
+        var targets = new ArrayList<TargetMethod>();
+        try (var file = new JarFile(jar.toFile())) {
+            for (var ref : refs) {
+                var entry = file.getEntry(ref.entryName());
+                if (entry == null) {
                     continue;
                 }
                 byte[] bytes;
@@ -64,13 +146,10 @@ public final class GameApiIndex {
                 if (bytes.length > MAX_CLASS_BYTES) {
                     continue;
                 }
-                var className = name.substring(0, name.length() - ".class".length());
-                for (var target : methodsOf(bytes, className)) {
-                    add(bySignature, target);
-                }
+                targets.addAll(methodsOf(bytes, ref.className()));
             }
         }
-        return new GameApiIndex(bySignature);
+        return targets;
     }
 
     /** Indexable methods of one class; empty when the class cannot be parsed. */
