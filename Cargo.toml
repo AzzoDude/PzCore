@@ -20,8 +20,8 @@ bevy_app   = "0.20.1"
 bevy_ecs   = "0.20.1"
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
 
-windows	    = "0.101.0"
-windows-sys = "0.101.0"
+windows	= "0.101.0"
+gpui    = "0.3.0"
 
 [profile.release]
 opt-level = 3

@@ -9,4 +9,4 @@ repository.workspace = true
 readme.workspace = true
 
 [dependencies]
-windows-sys.workspace = true
+windows.workspace = true

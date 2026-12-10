@@ -1,2 +1,2 @@
-pub main() {
+fn main() {
 }
