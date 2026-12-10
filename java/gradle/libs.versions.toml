@@ -5,6 +5,7 @@ foojay = "1.0.0"
 errorprone = "5.2.0"
 errorprone-core = "2.52.0"
 jmhplugin = "0.7.4"
+plugin-publish = "2.2.1"
 junit = "6.1.3"
 jmh = "1.37"
 palantir = "2.103.0"
@@ -24,3 +25,4 @@ forbiddenapis = { id = "de.thetaphi.forbiddenapis", version.ref = "forbiddenapis
 foojay = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "foojay" }
 errorprone = { id = "net.ltgt.errorprone", version.ref = "errorprone" }
 jmh = { id = "me.champeau.jmh", version.ref = "jmhplugin" }
+pluginpublish = { id = "com.gradle.plugin-publish", version.ref = "plugin-publish" }

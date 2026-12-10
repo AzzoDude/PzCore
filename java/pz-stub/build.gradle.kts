@@ -1,6 +1,7 @@
+import org.gradle.plugin.compatibility.compatibility
+
 plugins {
-    `java-gradle-plugin`
-    `maven-publish`
+    alias(libs.plugins.pluginpublish)
     alias(libs.plugins.spotless)
     alias(libs.plugins.errorprone)
 }
@@ -37,6 +38,11 @@ gradlePlugin {
                 "Generates zombie.jar API stubs from a local Project Zomboid install for compile-time use in the IDE"
             implementationClass = "com.pzcore.stub.gradle.PzStubPlugin"
             tags.set(listOf("pzcore", "project-zomboid", "stubs"))
+            compatibility {
+                features {
+                    configurationCache = true
+                }
+            }
         }
     }
 }
