@@ -2,6 +2,7 @@ package com.pzcore.agent;
 
 import com.pzcore.agent.api.GameApiIndex;
 import com.pzcore.agent.mods.ModLoader;
+import com.pzcore.agent.mods.ModSignatures;
 import com.pzcore.agent.transform.HookInjector;
 import com.pzcore.agent.transform.PzCoreTransformer;
 import com.pzcore.agent.transform.TransformStats;
@@ -34,8 +35,10 @@ public final class PzCoreAgent {
     private static final int SUPPORTED_JAVA_VERSION = 25;
     private static final String ENABLED_PROPERTY = "pzcore.agent.enabled";
     private static final String MODS_PROPERTY = "pzcore.mods";
+    private static final String REQUIRE_SIGNED_PROPERTY = "pzcore.mods.requireSigned";
     private static final int MAX_ARGS_LENGTH = 256;
     private static final int MAX_HOOK_FAILURES = 5;
+    private static final int MAX_MOD_JARS = 512;
     private static final Pattern COMMA_SEPARATOR = Pattern.compile(",");
 
     private enum State {
@@ -108,12 +111,45 @@ public final class PzCoreAgent {
         }
     }
 
-    private static void appendModJars(Instrumentation inst, List<Path> jars) {
+    static void appendModJars(Instrumentation inst, List<Path> jars) {
+        appendModJars(inst, jars, MAX_MOD_JARS, Boolean.getBoolean(REQUIRE_SIGNED_PROPERTY));
+    }
+
+    static void appendModJars(Instrumentation inst, List<Path> jars, int maxJars) {
+        appendModJars(inst, jars, maxJars, Boolean.getBoolean(REQUIRE_SIGNED_PROPERTY));
+    }
+
+    static void appendModJars(Instrumentation inst, List<Path> jars, int maxJars, boolean requireSigned) {
+        var appended = 0;
         for (var jar : jars) {
+            if (appended >= maxJars) {
+                LOG.log("mod limit reached, skipping " + jar.getFileName());
+                break;
+            }
+            var state = ModSignatures.check(jar);
+            if (state == ModSignatures.State.INVALID) {
+                LOG.log("mod " + jar.getFileName() + " not appended: invalid signature");
+                continue;
+            }
+            if (state == ModSignatures.State.UNREADABLE) {
+                LOG.log("mod " + jar.getFileName() + " not appended: unreadable");
+                continue;
+            }
+            if (state == ModSignatures.State.UNSIGNED) {
+                if (requireSigned) {
+                    LOG.log("mod " + jar.getFileName() + " not appended: unsigned");
+                    continue;
+                }
+                LOG.log("mod " + jar.getFileName() + ": unsigned");
+            } else {
+                LOG.log("mod " + jar.getFileName() + ": signed");
+            }
             try {
                 var file = new JarFile(jar.toFile());
                 inst.appendToSystemClassLoaderSearch(file);
                 MOD_JARS.add(file);
+                appended++;
+                LOG.log("mod loaded: " + jar.getFileName());
             } catch (Throwable t) {
                 LOG.log("mod " + jar.getFileName() + " not appended: "
                         + t.getClass().getName());

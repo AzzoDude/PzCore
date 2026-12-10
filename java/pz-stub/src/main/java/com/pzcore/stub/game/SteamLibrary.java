@@ -37,8 +37,25 @@ final class SteamLibrary {
     static Path gameDir(Path library) {
         var steamapps = library.resolve("steamapps");
         var manifest = steamapps.resolve("appmanifest_" + APP_ID + ".acf");
-        var installDir = parseInstallDir(PathValues.readString(manifest)).orElse(DEFAULT_INSTALL_DIR);
+        var installDir = parseInstallDir(PathValues.readString(manifest))
+                .filter(SteamLibrary::isSafeInstallDir)
+                .orElse(DEFAULT_INSTALL_DIR);
         return steamapps.resolve("common").resolve(installDir);
+    }
+
+    /** A single folder name: no separators, no drive letters, no {@code .} or {@code ..}. */
+    static boolean isSafeInstallDir(String value) {
+        if (value == null || value.isBlank() || value.equals(".") || value.equals("..")) {
+            return false;
+        }
+        if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0 || value.indexOf(':') >= 0) {
+            return false;
+        }
+        try {
+            return !Path.of(value).isAbsolute();
+        } catch (RuntimeException _) {
+            return false;
+        }
     }
 
     static List<Path> parseLibraries(String vdf) {

@@ -1,11 +1,16 @@
 package com.pzcore.stub.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SteamLibraryTest {
     @Test
@@ -45,5 +50,22 @@ class SteamLibraryTest {
     @Test
     void unescapesQuotedValues() {
         assertEquals("C:\\Program Files\\Steam", Escapes.vdf("C:\\\\Program Files\\\\Steam"));
+    }
+
+    @Test
+    void rejectsUnsafeInstallDirs() {
+        for (var value : List.of("..", ".", "..\\\\evil", "a/b", "C:\\\\evil", "", "  ")) {
+            assertFalse(SteamLibrary.isSafeInstallDir(value), value);
+        }
+        assertTrue(SteamLibrary.isSafeInstallDir("ProjectZomboid"));
+        assertTrue(SteamLibrary.isSafeInstallDir("PZ Custom"));
+    }
+
+    @Test
+    void fallsBackToDefaultForUnsafeInstallDir(@TempDir Path temp) throws IOException {
+        var steamapps = Files.createDirectories(temp.resolve("steamapps"));
+        Files.writeString(steamapps.resolve("appmanifest_108600.acf"), "\"installdir\" \"..\\\\evil\"");
+
+        assertEquals(steamapps.resolve("common").resolve("ProjectZomboid"), SteamLibrary.gameDir(temp));
     }
 }

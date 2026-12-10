@@ -25,6 +25,10 @@ public static void onExitRenderBackground(MainScreenState self) {
   `projectzomboid.jar` off `java.class.path`, point the agent at it with
   `-Dpzcore.gameJar=<path>`.
 
+Mod jars are loaded unsigned by default. The agent logs `signed` or `unsigned` per jar and never
+loads a jar whose signature is invalid. Require signatures with
+`-Dpzcore.mods.requireSigned=true`.
+
 ## Zombie stubs for your IDE (Gradle plugin)
 
 Mods compile against game (`zombie.*`) classes that don't exist outside the game jar. The
