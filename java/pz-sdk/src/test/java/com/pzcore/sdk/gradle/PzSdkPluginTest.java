@@ -51,6 +51,38 @@ class PzSdkPluginTest {
     }
 
     @Test
+    void registersPzGameExtensionWithDefaults() {
+        var project = newProject();
+
+        var pzGame = (PzGameExtension) project.getExtensions().getByName("pzGame");
+
+        assertEquals("1280", pzGame.getWidth().get());
+        assertEquals("720", pzGame.getHeight().get());
+        assertTrue(pzGame.getHotReload().get());
+        assertTrue(pzGame.getCacheDir().get().toPath().endsWith(Path.of("Zomboid")));
+        assertTrue(pzGame.getAgentJar().get().toPath().endsWith(Path.of("Zomboid", "PzCore", "pz-agent.jar")));
+        assertTrue(pzGame.getWorkshopIds().get().isEmpty());
+        assertTrue(pzGame.getMods().get().isEmpty());
+    }
+
+    @Test
+    void registersRunTasks() {
+        var project = newProject();
+
+        assertNotNull(project.getTasks().getByName("prepareRunDir"));
+        assertTrue(project.getTasks().getByName("runGame") instanceof org.gradle.api.tasks.JavaExec);
+    }
+
+    @Test
+    void gameConfigDefaultsWhenLauncherMissing() throws IOException {
+        var config = GameConfig.read(temp.resolve("missing.json"));
+
+        assertEquals("zombie.gameStates.MainScreenState", config.mainClass());
+        assertFalse(config.classpath().isEmpty());
+        assertTrue(config.vmArgs().stream().anyMatch(arg -> arg.startsWith("-Xmx")));
+    }
+
+    @Test
     void harvestsStubJarFromGameDir() throws IOException {
         var project = newProject();
         var gameDir = Files.createDirectories(temp.resolve("game"));

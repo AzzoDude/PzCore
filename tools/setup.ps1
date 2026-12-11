@@ -38,12 +38,13 @@ function Find-AgentJar {
     $Candidates = if ($Workshop) {
         @(
             (Join-Path $PSScriptRoot 'pz-agent-workshop.jar'),
+            (Join-Path $PSScriptRoot 'pz-agent.jar'),
             (Join-Path $Root 'java\pz-agent\build\libs\workshop\pz-agent.jar')
         )
     } else {
         @(
-            (Join-Path $PSScriptRoot 'pz-agent.jar'),
-            (Join-Path $Root 'java\pz-agent\build\libs\pz-agent.jar')
+            (Join-Path $PSScriptRoot 'pz-agent-sdk.jar'),
+            (Join-Path $Root 'java\pz-agent\build\libs\pz-agent-sdk.jar')
         )
     }
     foreach ($Candidate in $Candidates) {
@@ -78,7 +79,7 @@ try {
     Write-Step 'Installing the agent'
     $Source = Find-AgentJar
     if (-not $Source -or -not (Test-Path -LiteralPath $Source)) {
-        throw 'pz-agent.jar not found. Pass -AgentJar or build it first.'
+        throw 'agent jar not found. Pass -AgentJar or build it first.'
     }
     New-Item -ItemType Directory -Force -Path $PzCoreHome | Out-Null
     $InstalledAgent = Join-Path $PzCoreHome 'pz-agent.jar'
@@ -99,6 +100,7 @@ try {
         $Launch = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
         $VmArgs = @($Launch.vmArgs) | Where-Object {
             -not ($_ -like '-javaagent:*pz-agent.jar') -and
+            -not ($_ -like '-javaagent:*pz-agent-sdk.jar') -and
             -not ($_ -like '-javaagent:*pzcore-agent.jar') -and
             -not ($_ -like '-Dpzcore.mods=*')
         }

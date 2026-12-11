@@ -60,7 +60,7 @@ tasks.check {
 }
 
 tasks.jar {
-    archiveFileName = "pz-agent.jar"
+    archiveFileName = "pz-agent-sdk.jar"
     duplicatesStrategy = DuplicatesStrategy.FAIL
     manifest {
         attributes(
@@ -83,7 +83,7 @@ tasks.test {
     systemProperty("agent.jar", agentJar.get().asFile.absolutePath)
 }
 
-// Workshop (end-user) flavor: same pz-agent.jar name and entry points, but the real
+// Workshop (end-user) flavor: pz-agent.jar name and entry points, but the real
 // hotswap implementation is replaced by the no-op stub in src/workshop/java, so no
 // file watching or dynamic class loading ships to end users.
 val compileWorkshopStub =

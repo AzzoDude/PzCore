@@ -1,3 +1,11 @@
+pluginManagement {
+    repositories {
+        mavenLocal()
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
 plugins {
     // Version catalogs are not available in settings plugin blocks; keep in sync with
     // the foojay version in gradle/libs.versions.toml.
