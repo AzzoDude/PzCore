@@ -69,7 +69,8 @@ tasks.jar {
             "Can-Redefine-Classes" to "true",
             "Can-Retransform-Classes" to "true",
             "Automatic-Module-Name" to "com.pzcore.agent",
-            "Implementation-Title" to "PzCore Agent",
+            "Implementation-Title" to "PzCore SDK",
+            "PzCore-Flavor" to "sdk",
             "Implementation-Version" to project.version,
             "Implementation-Vendor" to "PzCore",
         )
@@ -80,4 +81,38 @@ tasks.test {
     useJUnitPlatform()
     dependsOn(tasks.jar)
     systemProperty("agent.jar", agentJar.get().asFile.absolutePath)
+}
+
+// Workshop (end-user) flavor: same pz-agent.jar name and entry points, but the real
+// hotswap implementation is replaced by the no-op stub in src/workshop/java, so no
+// file watching or dynamic class loading ships to end users.
+val compileWorkshopStub =
+    tasks.register<JavaCompile>("compileWorkshopStub") {
+        source = fileTree("src/workshop/java") { include("**/*.java") }
+        classpath = files(sourceSets.main.get().output)
+        destinationDirectory.set(layout.buildDirectory.dir("classes/workshopStub"))
+    }
+
+tasks.register<Jar>("workshopJar") {
+    group = "pzcore"
+    description = "End-user (Workshop) agent jar: pz-agent.jar without hot reload."
+    archiveFileName = "pz-agent.jar"
+    destinationDirectory.set(layout.buildDirectory.dir("libs/workshop"))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    dependsOn(compileWorkshopStub)
+    from(sourceSets.main.get().output) { exclude("com/pzcore/agent/hotswap/**") }
+    from(compileWorkshopStub.map { it.destinationDirectory }) { include("com/pzcore/agent/hotswap/**") }
+    manifest {
+        attributes(
+            "Premain-Class" to "com.pzcore.agent.PzCoreAgent",
+            "Agent-Class" to "com.pzcore.agent.PzCoreAgent",
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true",
+            "Automatic-Module-Name" to "com.pzcore.agent",
+            "Implementation-Title" to "PzCore",
+            "PzCore-Flavor" to "workshop",
+            "Implementation-Version" to project.version,
+            "Implementation-Vendor" to "PzCore",
+        )
+    }
 }

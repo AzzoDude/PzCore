@@ -33,6 +33,7 @@ gradle-app.setting
 !.idea/gradle.xml
 .fleet/
 out/
+Zomboid/
 *.iml
 *.ipr
 *.iws

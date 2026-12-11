@@ -1,7 +1,8 @@
 param(
     [string]$GameDir,
     [string]$AgentJar,
-    [string]$ModsDir
+    [string]$ModsDir,
+    [switch]$Workshop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,10 +35,17 @@ function Test-GameDir([string]$Dir) {
 
 function Find-AgentJar {
     if ($AgentJar) { return $AgentJar }
-    $Candidates = @(
-        (Join-Path $PSScriptRoot 'pz-agent.jar'),
-        (Join-Path $Root 'java\pz-agent\build\libs\pz-agent.jar')
-    )
+    $Candidates = if ($Workshop) {
+        @(
+            (Join-Path $PSScriptRoot 'pz-agent-workshop.jar'),
+            (Join-Path $Root 'java\pz-agent\build\libs\workshop\pz-agent.jar')
+        )
+    } else {
+        @(
+            (Join-Path $PSScriptRoot 'pz-agent.jar'),
+            (Join-Path $Root 'java\pz-agent\build\libs\pz-agent.jar')
+        )
+    }
     foreach ($Candidate in $Candidates) {
         if (Test-Path -LiteralPath $Candidate) { return $Candidate }
     }

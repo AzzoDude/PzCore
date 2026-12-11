@@ -55,6 +55,10 @@ public final class PzCoreAgent {
 
     private record Outcome(State state, String message) {}
 
+    private static final String FLAVOR = manifestValue("PzCore-Flavor", "sdk");
+    private static final String FLAVOR_TITLE =
+            manifestValue("Implementation-Title", "workshop".equals(FLAVOR) ? "PzCore" : "PzCore SDK");
+
     private static final AtomicReference<State> STATE = new AtomicReference<>(State.NEW);
     private static final AtomicInteger HOOK_FAILURES = new AtomicInteger();
     // Retained for the lifetime of the process so appended JarFiles stay open.
@@ -125,8 +129,31 @@ public final class PzCoreAgent {
         }
     }
 
+    private static String manifestValue(String name, String fallback) {
+        try {
+            var resources = PzCoreAgent.class.getClassLoader().getResources("META-INF/MANIFEST.MF");
+            while (resources.hasMoreElements()) {
+                var value = new java.util.jar.Manifest(resources.nextElement().openStream())
+                        .getMainAttributes()
+                        .getValue(name);
+                if (value != null) {
+                    return value;
+                }
+            }
+        } catch (Throwable _) {
+            // Fall through to the fallback below.
+        }
+        return fallback;
+    }
+
     private static Path hotReloadDir() {
         var value = System.getProperty(HotReload.PROPERTY);
+        if ("workshop".equals(FLAVOR)) {
+            if (value != null && !value.isBlank()) {
+                LOG.log("hot reload: disabled in PzCore workshop agent");
+            }
+            return null;
+        }
         if (value == null || value.isBlank()) {
             return null;
         }
@@ -229,14 +256,41 @@ public final class PzCoreAgent {
     private static List<Path> modsDirs() {
         var value = System.getProperty(MODS_PROPERTY);
         if (value != null && !value.isBlank()) {
-            try {
-                return List.of(Path.of(value));
-            } catch (InvalidPathException _) {
-                return List.of();
+            var dirs = new ArrayList<Path>();
+            var start = 0;
+            while (start <= value.length()) {
+                var end = value.indexOf(';', start);
+                if (end < 0) {
+                    end = value.length();
+                }
+                var trimmed = value.substring(start, end).trim();
+                if (!trimmed.isEmpty()) {
+                    try {
+                        var dir = Path.of(trimmed);
+                        if (isAllowedModsDir(dir)) {
+                            dirs.add(dir);
+                        } else {
+                            LOG.log("mods dir ignored in PzCore workshop agent: " + dir);
+                        }
+                    } catch (InvalidPathException _) {
+                        // Skip unparseable entries.
+                    }
+                }
+                start = end + 1;
             }
+            return dirs;
         }
         var zomboid = Path.of(System.getProperty("user.home"), "Zomboid");
         return List.of(zomboid.resolve("mods"));
+    }
+
+    /** Workshop flavor may only load mods from Workshop content or a Zomboid/mods store. */
+    private static boolean isAllowedModsDir(Path dir) {
+        if (!"workshop".equals(FLAVOR)) {
+            return true;
+        }
+        var normalized = dir.toString().replace('\\', '/');
+        return normalized.contains("/workshop/content/") || normalized.endsWith("/Zomboid/mods");
     }
 
     private static Outcome evaluate(String args) {
@@ -251,7 +305,7 @@ public final class PzCoreAgent {
                     "not started: Java " + SUPPORTED_JAVA_VERSION + " is required, but this JVM is Java " + feature);
         }
 
-        return new Outcome(State.RUNNING, "loaded (args=" + sanitize(args) + ")");
+        return new Outcome(State.RUNNING, "loaded (args=" + sanitize(args) + ") [" + FLAVOR_TITLE + "]");
     }
 
     private static boolean isDisabled(String args) {

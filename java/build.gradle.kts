@@ -86,23 +86,22 @@ val pzGameDir =
 
 val pzModsDir = providers.gradleProperty("pzModsDir").map { file(it) }
 val pzHotReloadDir = providers.gradleProperty("pzHotReload").map { file(it) }
-val pzRunDir = layout.buildDirectory.dir("pz-run")
+// Dev cache lives in the project-local Zomboid folder (kept across cleans);
+// dev runs never read or write the real ~/Zomboid save folder.
+val pzRunDir = layout.projectDirectory.dir("../Zomboid")
 val pzModSource = rootDir.parentFile.resolve("mod")
 
 tasks.register("prepareRunDir") {
     group = "pzcore"
     description = "Creates the isolated game cache: windowed options and the PzCore mod enabled."
-    val runDir = pzRunDir.get().asFile
+    notCompatibleWithConfigurationCache("Reads project files and the Steam install at execution time.")
+    val runDir = pzRunDir.asFile
     val modSource = pzModSource
     doLast {
         val dir = runDir
         dir.mkdirs()
-        val options =
-            File(System.getProperty("user.home"), "Zomboid/options.ini")
-                .takeIf { it.isFile }
-                ?.readLines()
-                ?.toMutableList()
-                ?: mutableListOf("version=8")
+        // Fresh isolated options; the real ~/Zomboid folder is never read or written.
+        val options = mutableListOf("version=8")
         fun set(key: String, value: String) {
             val index = options.indexOfFirst { it.substringBefore('=').trim() == key }
             if (index >= 0) options[index] = "$key=$value" else options.add("$key=$value")
@@ -111,9 +110,13 @@ tasks.register("prepareRunDir") {
         set("borderless", "false")
         set("width", "1280")
         set("height", "720")
-        dir.resolve("options.ini").writeText(options.joinToString("\n"))
+        dir.resolve("options.ini").writeText(options.joinToString("\n") + "\n")
 
-        // Install the repository's mod into the throwaway cache and enable it.
+        val modsDir = dir.resolve("mods")
+        modsDir.mkdirs()
+        val enabled = mutableListOf<String>()
+
+        // Install the repository's mod into the project-local cache and enable it.
         val modInfo =
             modSource
                 .walkTopDown()
@@ -124,34 +127,69 @@ tasks.register("prepareRunDir") {
                 ?.firstOrNull { it.trim().startsWith("id=") }
                 ?.substringAfter('=')
                 ?.trim()
-        if (modSource.isDirectory && !modId.isNullOrBlank()) {
-            val modsDir = dir.resolve("mods")
+        if (modSource.isDirectory && !modId.isNullOrBlank() && modInfo != null) {
+            val parent = modInfo.parentFile
+            val modRoot =
+                if (parent.name == "common" || Regex("""\d+(\.\d+)+""").matches(parent.name)) {
+                    parent.parentFile
+                } else {
+                    parent
+                }
             val target = modsDir.resolve(modId)
             target.deleteRecursively()
-            modSource.copyRecursively(target, overwrite = true)
-            modsDir.resolve("default.txt").writeText(
-                "VERSION = 1,\n\nmods\n{\n    mod = $modId,\n}\n\nmaps\n{\n}\n",
-            )
-            // Seed the release sentinel so the mod above survives first launch (the
-            // game wipes default.txt when it is missing).
-            val userModsDir = File(System.getProperty("user.home"), "Zomboid/mods")
-            val sentinels =
-                userModsDir.listFiles { f -> f.isFile && f.name.startsWith("reset-mods-") && f.name.endsWith(".txt") }
-            if (!sentinels.isNullOrEmpty()) {
-                sentinels.forEach { it.copyTo(modsDir.resolve(it.name), overwrite = true) }
-            } else {
-                modsDir
-                    .resolve("reset-mods-42_00.txt")
-                    .writeText("If this file does not exist, default.txt will be reset to empty (no mods active).")
+            target.mkdirs()
+            modRoot.listFiles()?.forEach { it.copyRecursively(target.resolve(it.name), overwrite = true) }
+            // Dev/SDK flavor name in the dev cache (Workshop package keeps "PzCore").
+            target
+                .walkTopDown()
+                .filter { it.isFile && it.name == "mod.info" }
+                .forEach { info ->
+                    info.writeText(
+                        info.readLines().map { line -> if (line.trim().startsWith("name=")) "name=PzCore SDK" else line }
+                            .joinToString("\n") + "\n",
+                    )
+                }
+            enabled += modId
+        }
+
+        // Workshop mods listed via -PpzWorkshopIds=111,222: enabled here, loaded by
+        // the agent directly from Steam workshop content (read-only, never copied).
+        val workshopIds =
+            providers.gradleProperty("pzWorkshopIds").getOrElse("").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val steamapps = pzGameDir.orNull?.parentFile?.parentFile
+        for (workshopId in workshopIds) {
+            val contentDir = steamapps?.resolve("workshop/content/108600/$workshopId")
+            if (contentDir == null || !contentDir.isDirectory) {
+                println("workshop mod $workshopId not found at $contentDir (subscribe in Steam first)")
+                continue
+            }
+            val info = contentDir.walkTopDown().firstOrNull { it.isFile && it.name == "mod.info" }
+            val workshopModId =
+                info?.readLines()?.firstOrNull { it.trim().startsWith("id=") }?.substringAfter('=')?.trim()
+            if (!workshopModId.isNullOrBlank() && workshopModId !in enabled) {
+                enabled += workshopModId
             }
         }
+
+        modsDir.resolve("default.txt").writeText(
+            buildString {
+                append("VERSION = 1,\n\nmods\n{\n")
+                enabled.forEach { append("    mod = $it,\n") }
+                append("}\n\nmaps\n{\n}\n")
+            },
+        )
+        // Seed the release sentinel so the mods above survive first launch (the
+        // game wipes default.txt when it is missing).
+        modsDir
+            .resolve("reset-mods-42_00.txt")
+            .writeText("If this file does not exist, default.txt will be reset to empty (no mods active).")
     }
 }
 
 tasks.register<Copy>("deployMod") {
     group = "pzcore"
     description = "Copies the PzCore mod package to the game mod store."
-    from(pzModSource)
+    from(pzModSource.resolve("PzCore").takeIf { it.isDirectory } ?: pzModSource)
     into(
         pzModsDir
             .getOrElse(File(System.getProperty("user.home"), "Zomboid/mods"))
@@ -163,6 +201,7 @@ tasks.register<JavaExec>("runGame") {
     group = "pzcore"
     description = "Runs Project Zomboid windowed with the built agent and dev mods."
     dependsOn(":pz-agent:jar", "prepareRunDir")
+    notCompatibleWithConfigurationCache("Reads the game launcher config at configuration time.")
 
     val install = pzGameDir.orNull
     val launcher = install?.resolve("ProjectZomboid64.json")
@@ -178,12 +217,25 @@ tasks.register<JavaExec>("runGame") {
         setExecutable(install.resolve("jre64/bin/java.exe").absolutePath)
         classpath = files(classpathEntries)
         mainClass.set((config["mainClass"] as String).replace('/', '.'))
+        val steamapps = install.parentFile.parentFile
+        val workshopDirs =
+            providers
+                .gradleProperty("pzWorkshopIds")
+                .getOrElse("")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .mapNotNull { id -> steamapps.resolve("workshop/content/108600/$id").takeIf { it.isDirectory } }
+        val modsValue =
+            pzModsDir.orNull?.absolutePath
+                ?: (listOf(pzRunDir.asFile.resolve("mods").absolutePath) + workshopDirs.map { it.absolutePath })
+                    .joinToString(";")
         val devArgs =
             mutableListOf("-javaagent:${agentJar.get().asFile.absolutePath}").apply {
-                pzModsDir.orNull?.let { add("-Dpzcore.mods=${it.absolutePath}") }
+                add("-Dpzcore.mods=$modsValue")
                 pzHotReloadDir.orNull?.let { add("-Dpzcore.hotReload=${it.absolutePath}") }
             }
         jvmArgs(vmArgs.filterNot { it.startsWith("-javaagent:") } + devArgs)
-        args("-cachedir=${pzRunDir.get().asFile.absolutePath}")
+        args("-cachedir=${pzRunDir.asFile.absolutePath}")
     }
 }
