@@ -6,7 +6,6 @@
 //! because no `internetClient` capability is granted.
 
 use std::ffi::OsString;
-use std::io;
 use std::path::PathBuf;
 
 /// What to run inside the sandbox.
@@ -35,13 +34,13 @@ impl SandboxCommand {
 #[cfg(windows)]
 mod platform {
     use super::SandboxCommand;
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::mem::size_of;
     use std::path::Path;
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
     };
@@ -68,7 +67,7 @@ mod platform {
     pub fn launch_in_lpac(name: &str, command: &SandboxCommand) -> io::Result<u32> {
         let name = wide_str(name);
         unsafe {
-            let sid = container_sid(&name).map_err(to_io)?;
+            let sid = container_sid(&name).map_err(|error| step("win32", error))?;
             let result = launch_with_sid(sid, command);
             FreeSid(sid);
             result
@@ -92,7 +91,7 @@ mod platform {
             Some(PSID(any_package.as_mut_ptr().cast())),
             &mut any_package_size,
         )
-        .map_err(to_io)?;
+        .map_err(|error| step("win32", error))?;
         let mut capability = SID_AND_ATTRIBUTES {
             Sid: PSID(any_package.as_mut_ptr().cast()),
             Attributes: SE_GROUP_ENABLED,
@@ -109,7 +108,7 @@ mod platform {
         let mut attribute_buffer = vec![0u8; attribute_size];
         let attribute_list = LPPROC_THREAD_ATTRIBUTE_LIST(attribute_buffer.as_mut_ptr().cast());
         InitializeProcThreadAttributeList(Some(attribute_list), 1, None, &mut attribute_size)
-            .map_err(to_io)?;
+            .map_err(|error| step("win32", error))?;
         let attributes = AttributeList(attribute_list);
         UpdateProcThreadAttribute(
             attribute_list,
@@ -120,7 +119,7 @@ mod platform {
             None,
             None,
         )
-        .map_err(to_io)?;
+        .map_err(|error| step("win32", error))?;
 
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -142,7 +141,7 @@ mod platform {
             &startup.StartupInfo,
             &mut process,
         )
-        .map_err(to_io)?;
+        .map_err(|error| step("win32", error))?;
 
         let job = match CreateJobObjectW(None, PCWSTR::null()) {
             Ok(job) => job,
@@ -163,8 +162,7 @@ mod platform {
             &limits as *const _ as *const core::ffi::c_void,
             size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         )
-        .and_then(|_| AssignProcessToJobObject(job, process.hProcess))
-        .and_then(|_| ResumeThread(process.hThread));
+        .and_then(|_| AssignProcessToJobObject(job, process.hProcess));
 
         if let Err(error) = configured {
             let _ = TerminateProcess(process.hProcess, 1);
@@ -172,6 +170,14 @@ mod platform {
             let _ = CloseHandle(process.hProcess);
             let _ = CloseHandle(job);
             return Err(to_io(error));
+        }
+        if ResumeThread(process.hThread) == u32::MAX {
+            let error = io::Error::last_os_error();
+            let _ = TerminateProcess(process.hProcess, 1);
+            let _ = CloseHandle(process.hThread);
+            let _ = CloseHandle(process.hProcess);
+            let _ = CloseHandle(job);
+            return Err(error);
         }
 
         WaitForSingleObject(process.hProcess, INFINITE);
@@ -240,8 +246,8 @@ mod platform {
         line.push(b'"' as u16);
     }
 
-    fn to_io(error: windows::core::Error) -> io::Error {
-        io::Error::other(error.to_string())
+    fn step(name: &str, error: windows::core::Error) -> io::Error {
+        io::Error::other(format!("{name}: {error}"))
     }
 }
 
