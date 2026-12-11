@@ -1,6 +1,7 @@
 package com.pzcore.sdk.gradle;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.List;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
@@ -41,14 +42,12 @@ public class PzSdkPlugin implements Plugin<Project> {
                     ? project.file(value)
                     : new File(System.getProperty("user.home"), "Zomboid/PzCore/pz-agent.jar");
         }));
+        var hotReload = project.getProviders().gradleProperty("pzHotReload");
         pzCore.getHotReload()
-                .convention(project.getProviders()
-                        .gradleProperty("pzHotReload")
-                        .map(value -> !value.isBlank())
-                        .orElse(true));
+                .convention(hotReload.map(value -> !isHotReloadDisabled(value)).orElse(true));
         pzCore.getHotReloadDir().convention(project.getProviders().provider(() -> {
-            var value = project.getProviders().gradleProperty("pzHotReload").getOrNull();
-            return value != null && !value.isBlank()
+            var value = hotReload.getOrNull();
+            return isHotReloadDir(value)
                     ? project.file(value)
                     : project.getLayout()
                             .getBuildDirectory()
@@ -59,12 +58,10 @@ public class PzSdkPlugin implements Plugin<Project> {
         pzCore.getWorkshopIds()
                 .convention(project.getProviders()
                         .gradleProperty("pzWorkshopIds")
-                        .map(value -> value.split(",").length == 0
-                                ? List.<String>of()
-                                : java.util.Arrays.stream(value.split(","))
-                                        .map(String::trim)
-                                        .filter(s -> !s.isEmpty())
-                                        .toList())
+                        .map(value -> Arrays.stream(value.split(","))
+                                .map(String::trim)
+                                .filter(s -> !s.isEmpty())
+                                .toList())
                         .orElse(List.of()));
         pzCore.getWidth()
                 .convention(project.getProviders().gradleProperty("pzWidth").orElse("1280"));
@@ -132,6 +129,16 @@ public class PzSdkPlugin implements Plugin<Project> {
             project.getTasks().named("compileJava", JavaCompile.class).configure(task -> task.dependsOn(generate));
             project.getTasks().named("compileTestJava", JavaCompile.class).configure(task -> task.dependsOn(generate));
         });
+    }
+
+    /** {@code -PpzHotReload} is a kill switch when empty or {@code false}. */
+    private static boolean isHotReloadDisabled(String value) {
+        return value == null || value.isBlank() || value.equalsIgnoreCase("false");
+    }
+
+    /** Any other non-blank {@code -PpzHotReload} value is a classes directory to watch. */
+    private static boolean isHotReloadDir(String value) {
+        return value != null && !value.isBlank() && !value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false");
     }
 
     /**

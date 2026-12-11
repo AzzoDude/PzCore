@@ -49,11 +49,6 @@ public record MethodHook(
         return MethodSignature.parse(hookDescriptor);
     }
 
-    /** Classification of this hook, derived once from its phase and signature. */
-    public Kind kind() {
-        return kind(hookSignature());
-    }
-
     /** Classification of this hook for an already-parsed {@code signature} of its descriptor. */
     public Kind kind(MethodSignature signature) {
         return switch (phase) {

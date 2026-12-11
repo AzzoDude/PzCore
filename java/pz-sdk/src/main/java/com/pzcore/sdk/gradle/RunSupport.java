@@ -625,12 +625,13 @@ public final class RunSupport {
      * login for an account owning the game), then the Steam client subscribe fallback.
      */
     private static Path ensureWorkshopContent(Project project, Path gameDir, WorkshopRequest request) {
+        var display = request.label() != null ? request.label() + " (" + request.id() + ")" : request.id();
         var candidates = workshopCandidates(project, gameDir, request.id());
         var found = findWorkshopContent(candidates);
         if (found != null) {
+            project.getLogger().lifecycle("workshop mod {} already installed: {}", display, found);
             return found;
         }
-        var display = request.label() != null ? request.label() + " (" + request.id() + ")" : request.id();
         var timeoutSeconds = workshopTimeoutSeconds(project);
         project.getLogger()
                 .lifecycle(

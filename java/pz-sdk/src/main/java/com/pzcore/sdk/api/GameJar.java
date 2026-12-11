@@ -50,10 +50,6 @@ public final class GameJar implements AutoCloseable {
         }
     }
 
-    public Path path() {
-        return path;
-    }
-
     /** Effective entries keyed by class name (internal, without {@code .class}). */
     public Map<String, String> entries() {
         return entries;

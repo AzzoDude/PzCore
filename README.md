@@ -215,7 +215,7 @@ classes are available in your IDE after a sync + build:
 ```kotlin
 plugins {
     java
-    id("com.chaoswarehq.pz-sdk") version "0.2.0" // publish mavenLocal from this repo, or includeBuild
+    id("com.chaoswarehq.pzcore-sdk") version "0.7.2" // publish mavenLocal from this repo, or includeBuild
 }
 
 pzSdk {
@@ -225,6 +225,71 @@ pzSdk {
 
 Run `./gradlew generateZombieStubs` once (it also runs before `compileJava`); it regenerates
 only when the game jar's SHA-256 changes.
+
+### `pzCore {}` dev-run DSL
+
+Applying the plugin also registers the `pzCore` extension (the old `pzGame` name is kept as
+an alias) and the `prepareRunDir` / `runGame` tasks. These settings configure a dev run in
+the build script; the game's `ProjectZomboid64.json` is only read for launcher defaults.
+
+```kotlin
+pzCore {
+    // Game install. Defaults to pzSdk.gameDir.
+    gameDir.set("C:/Program Files (x86)/Steam/steamapps/common/ProjectZomboid")
+
+    // Agent jar passed as -javaagent. Default: ~/Zomboid/PzCore/pz-agent.jar.
+    agentJar.set(file("tools/pz-agent.jar"))
+
+    // Hot reload: true by default. Set false (or -PpzHotReload=false) to disable.
+    hotReload.set(true)
+    hotReloadDir.set(file("build/classes/java/main"))
+
+    // Local mod directories copied into the isolated dev cache by prepareRunDir.
+    mods.set(listOf(file("../mod")))
+
+    // Workshop mods: readable label + published file ID, or a plain ID.
+    workshop {
+        mod("Some Workshop Mod", "1234567890")
+        id("2345678901")
+    }
+
+    // Extra JVM args. -Xmx/-Xms replace the launcher's values; required game args
+    // cannot be overridden here.
+    jvmArgs.add("-Xmx4g")
+
+    // Window size written to the isolated options.ini, and the isolated cache root.
+    width.set("1600")
+    height.set("900")
+    cacheDir.set(file("../Zomboid"))
+}
+```
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `gameDir` | `Property<String>` | `pzSdk.gameDir` | Project Zomboid install containing `projectzomboid.jar`. |
+| `agentJar` | `Property<File>` | `~/Zomboid/PzCore/pz-agent.jar` | Jar passed as `-javaagent:` (`-PpzAgentJar`). |
+| `hotReload` | `Property<Boolean>` | `true` | Enables the dispatcher/watcher (`-PpzHotReload`; empty or `false` disables). |
+| `hotReloadDir` | `Property<File>` | `build/classes/java/main` | Classes directory recompiled on save and watched by the agent. |
+| `mods` | `ListProperty<File>` | empty | Local mod folders installed into the dev cache. |
+| `workshopIds` | `ListProperty<String>` | empty | Flat alternative to `workshop { id(...) }` (`-PpzWorkshopIds=111,222`). |
+| `workshopMods` | `MapProperty<String,String>` | empty | Flat alternative to `workshop { mod(...) }` (`label` to ID). |
+| `workshop {}` | nested block | empty | `mod(name,id)` and `id(id)`; merged with the flat entries. |
+| `jvmArgs` | `ListProperty<String>` | empty | Extra VM args; `-Xmx`/`-Xms` replace launcher values. |
+| `width`, `height` | `Property<String>` | `1280`, `720` | Window size written to `options.ini` (`-PpzWidth`/`-PpzHeight`). |
+| `cacheDir` | `Property<File>` | `Zomboid/` under the project | Isolated `-cachedir`; dev runs never touch the real save folder. |
+
+`prepareRunDir` builds the isolated cache: it writes `options.ini`, copies local and
+Workshop mods, enables them in `default.txt`, and writes a readable mod list. For each
+Workshop entry it checks the Steam library first; if the item is missing it downloads it
+with SteamCMD (or asks the Steam client to subscribe), verifies the content, and only then
+lets `runGame` start the game. A failed download stops the run instead of launching
+without the mod. `runGame` starts the game with the agent, the configured mod paths and,
+when enabled, the hot-reload classes directory. Workshop entries from the nested block,
+`workshopMods` and `workshopIds` are merged and deduplicated by ID (the first label wins).
+
+All settings are lazy Gradle properties (`Property`, `ListProperty`, `MapProperty`), so
+they can also be supplied from `gradle.properties` or the command line, e.g.
+`-Ppzcore.gameDir=...`, `-PpzAgentJar=...`, or `-PpzWorkshopIds=111,222`.
 
 ## Mod template
 

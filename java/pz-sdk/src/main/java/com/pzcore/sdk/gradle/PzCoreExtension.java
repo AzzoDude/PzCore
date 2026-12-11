@@ -26,10 +26,17 @@ public abstract class PzCoreExtension implements ExtensionAware {
     /** Agent jar passed as {@code -javaagent:}. Default: {@code ~/Zomboid/PzCore/pz-agent.jar} (see {@code -PpzAgentJar}). */
     public abstract Property<File> getAgentJar();
 
-    /** Whether hot reload is enabled for this run. Default: true (see {@code -PpzHotReload}, empty disables). */
+    /**
+     * Whether hot reload is enabled for this run. Default: true. {@code -PpzHotReload=false}
+     * or an empty value disables it; any other value is treated as a classes directory.
+     */
     public abstract Property<Boolean> getHotReload();
 
-    /** Classes directory the compile-on-save watcher recompiles into and the agent watches. */
+    /**
+     * Classes directory the compile-on-save watcher recompiles into and the agent watches.
+     * Default: {@code build/classes/java/main}. A non-boolean {@code -PpzHotReload} value
+     * overrides it.
+     */
     public abstract Property<File> getHotReloadDir();
 
     /** Local mod directories installed into the dev cache on every prepare (see {@code -PpzWorkshopIds} for Workshop mods). */

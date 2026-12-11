@@ -68,10 +68,6 @@ public final class HotReload {
         active = true;
     }
 
-    public static boolean active() {
-        return active;
-    }
-
     /** Dispatcher of the injected call, or {@code null} when the hook runs directly. */
     public static ClassDesc dispatcherFor(MethodHook hook) {
         if (!active) {

@@ -44,7 +44,7 @@ class ModJarsTest {
     void stopsAtTheLimit() throws IOException {
         var jars = List.of(writeJar("a.jar"), writeJar("b.jar"), writeJar("c.jar"));
 
-        PzCoreAgent.appendModJars(fake(appended), jars, 2);
+        PzCoreAgent.appendModJars(fake(appended), jars, 2, false);
 
         assertEquals(2, appended.size());
         assertTrue(appended.get(0).getName().endsWith("a.jar"));

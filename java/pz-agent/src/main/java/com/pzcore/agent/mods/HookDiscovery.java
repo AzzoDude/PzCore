@@ -62,10 +62,6 @@ final class HookDiscovery {
     /** Candidates found in one jar plus the diagnostics produced while scanning it. */
     record Result(List<Candidate> candidates, List<LoadedMods.Skipped> skipped) {}
 
-    static Result discover(Path jar) {
-        return discover(jar, new AtomicLong(Long.MAX_VALUE));
-    }
-
     static Result discover(Path jar, AtomicLong budget) {
         var skipped = new ArrayList<LoadedMods.Skipped>();
         var candidates = discover(jar, skipped, MAX_ENTRIES_PER_JAR, MAX_INFLATED_BYTES_PER_JAR, budget);

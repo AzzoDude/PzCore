@@ -71,8 +71,7 @@ public final class GameConfig {
         if (colon < 0) {
             return null;
         }
-        var end = new int[1];
-        return readString(text, colon, end);
+        return readString(text, colon);
     }
 
     private static List<String> stringArray(String text, String key) {
@@ -101,9 +100,7 @@ public final class GameConfig {
                 }
             } else if (ch == '"') {
                 inString = true;
-            } else if (ch == ']' && !out.isEmpty()) {
-                break;
-            } else if (ch == ']' && sb.length() == 0 && out.isEmpty()) {
+            } else if (ch == ']') {
                 break;
             }
         }
@@ -120,7 +117,7 @@ public final class GameConfig {
         return colon < 0 ? -1 : colon + 1;
     }
 
-    private static String readString(String text, int start, int[] endOut) {
+    private static String readString(String text, int start) {
         var quote = text.indexOf('"', start);
         if (quote < 0) {
             return null;
@@ -135,7 +132,6 @@ public final class GameConfig {
             } else if (ch == '\\') {
                 escaped = true;
             } else if (ch == '"') {
-                endOut[0] = i + 1;
                 return sb.toString();
             } else {
                 sb.append(ch);

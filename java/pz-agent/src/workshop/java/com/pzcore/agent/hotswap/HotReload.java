@@ -23,10 +23,6 @@ public final class HotReload {
 
     public static void enable(AgentLogger log) {}
 
-    public static boolean active() {
-        return false;
-    }
-
     public static ClassDesc dispatcherFor(MethodHook hook) {
         return null;
     }

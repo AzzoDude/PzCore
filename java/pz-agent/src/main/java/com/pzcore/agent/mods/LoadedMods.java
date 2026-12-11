@@ -29,16 +29,6 @@ public record LoadedMods(HookRegistry registry, List<Path> jars, List<Skipped> s
             return "mod " + jarName() + " " + hookClass + " " + hookMethod + " skipped: " + reason;
         }
 
-        /** One-line {@code Validate} report entry for this skip. */
-        public String line() {
-            if (hookMethod.isEmpty()) {
-                return hookClass.isEmpty() ? jarName() + " (" + reason + ")" : hookClass + " (" + reason + ")";
-            }
-            return hookDescriptor.isEmpty()
-                    ? hookClass + "#" + hookMethod
-                    : hookClass + "#" + hookMethod + " " + hookDescriptor;
-        }
-
         private String jarName() {
             return jar == null ? "?" : jar.getFileName().toString();
         }

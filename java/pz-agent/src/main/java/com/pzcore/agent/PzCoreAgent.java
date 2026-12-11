@@ -211,10 +211,6 @@ public final class PzCoreAgent {
         appendModJars(inst, jars, MAX_MOD_JARS, Boolean.getBoolean(REQUIRE_SIGNED_PROPERTY));
     }
 
-    static void appendModJars(Instrumentation inst, List<Path> jars, int maxJars) {
-        appendModJars(inst, jars, maxJars, Boolean.getBoolean(REQUIRE_SIGNED_PROPERTY));
-    }
-
     static void appendModJars(Instrumentation inst, List<Path> jars, int maxJars, boolean requireSigned) {
         var appended = 0;
         for (var jar : jars) {
