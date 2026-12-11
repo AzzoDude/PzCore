@@ -144,29 +144,34 @@ The same hook written for each framework:
 
 ```java
 // ZombieBuddy
-@Patch(className = "zombie.SomeGameClass", methodName = "someMethod")
-public static class MyPatch {
+import me.zed_0xff.zombie_buddy.annotations.Patch;
+import zombie.gameStates.MainScreenState;
+
+@Patch(className = "zombie.gameStates.MainScreenState", methodName = "renderBackground")
+public static class RenderBackgroundPatch {
     @Patch.OnEnter
-    public static void enter(@Patch.This SomeGameClass self, @Patch.Argument(0) int value) {
-        System.out.println("called with " + value);
+    public static void enter(@Patch.This MainScreenState self) {
+        System.out.println("rendering the main menu");
     }
 
     @Patch.OnExit
-    public static void exit(@Patch.Return boolean result) {
-        System.out.println("returned " + result);
+    public static void exit(@Patch.This MainScreenState self) {
+        System.out.println("main menu rendered");
     }
 }
 ```
 
 ```java
-// PzCore - a plain static method, no annotations
+// PzCore - plain static methods, no annotations
+import zombie.gameStates.MainScreenState;
+
 public final class MyHooks {
-    public static void onEnterSomeMethod(SomeGameClass self, int value) {
-        System.out.println("called with " + value);
+    public static void onEnterRenderBackground(MainScreenState self) {
+        System.out.println("rendering the main menu");
     }
 
-    public static void onExitSomeMethod(SomeGameClass self, int value, boolean result) {
-        System.out.println("returned " + result);
+    public static void onExitRenderBackground(MainScreenState self) {
+        System.out.println("main menu rendered");
     }
 }
 ```
