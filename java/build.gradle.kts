@@ -135,6 +135,17 @@ tasks.register("prepareRunDir") {
     }
 }
 
+tasks.register<Copy>("deployMod") {
+    group = "pzcore"
+    description = "Copies the PzCore mod package to the game mod store."
+    from(pzModSource)
+    into(
+        pzModsDir
+            .getOrElse(File(System.getProperty("user.home"), "Zomboid/mods"))
+            .resolve("PzCore"),
+    )
+}
+
 tasks.register<JavaExec>("runGame") {
     group = "pzcore"
     description = "Runs Project Zomboid windowed with the built agent and dev mods."
