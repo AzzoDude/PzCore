@@ -60,12 +60,26 @@ class PzSdkPluginTest {
         assertEquals("720", pzCore.getHeight().get());
         assertTrue(pzCore.getHotReload().get());
         assertTrue(pzCore.getCacheDir().get().toPath().endsWith(Path.of("Zomboid")));
-        assertTrue(pzCore.getAgentJar().get().toPath().endsWith(Path.of("Zomboid", "PzCore", "pz-agent.jar")));
+        assertEquals(
+                pzCore.getCacheDir().get().toPath().resolve(Path.of("PzCore", "pz-agent.jar")),
+                pzCore.getAgentJar().get().toPath());
         assertTrue(pzCore.getWorkshopIds().get().isEmpty());
         assertTrue(pzCore.getWorkshopMods().get().isEmpty());
         assertTrue(pzCore.getMods().get().isEmpty());
         org.junit.jupiter.api.Assertions.assertSame(
                 pzCore, project.getExtensions().getByName("pzGame"), "pzGame must alias the pzCore instance");
+    }
+
+    @Test
+    void agentJarFollowsCacheDir() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var cacheDir = temp.resolve("custom-cache");
+        pzCore.getCacheDir().set(cacheDir.toFile());
+
+        assertEquals(
+                cacheDir.resolve(Path.of("PzCore", "pz-agent.jar")),
+                pzCore.getAgentJar().get().toPath());
     }
 
     @Test

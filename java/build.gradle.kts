@@ -82,12 +82,27 @@ val pzModSource = rootDir.parentFile.resolve("mod")
 // built SDK agent jar and the repo-root Zomboid/ cache (kept across cleans; dev
 // runs never read or write the real ~/Zomboid save folder).
 evaluationDependsOn(":pz-agent")
+
+// The built SDK agent is installed into the same project-local cache the dev run
+// uses; this path is also the pzCore.agentJar convention.
+val pzAgentHome = pzCore.cacheDir.map { it.resolve("PzCore") }
+val pzAgentJar = pzAgentHome.map { it.resolve("pz-agent.jar") }
+val installAgentJar = tasks.register<Copy>("installAgentJar") {
+    group = "pzcore"
+    description = "Copies the built SDK agent into the dev cache (Zomboid/PzCore/pz-agent.jar)."
+    from(project(":pz-agent").tasks.named<Jar>("jar").flatMap { it.archiveFile })
+    into(pzAgentHome)
+    rename { "pz-agent.jar" }
+}
+
 pzCore {
-    agentJar.convention(
-        project(":pz-agent").tasks.named<Jar>("jar").map { it.archiveFile.get().asFile }
-    )
+    agentJar.convention(providers.gradleProperty("pzAgentJar").map { file(it) }.orElse(pzAgentJar))
     cacheDir.set(file("../Zomboid"))
     mods.set(listOf(file("../mod")))
+}
+
+tasks.named("prepareRunDir") {
+    dependsOn(installAgentJar)
 }
 
 tasks.register<Copy>("deployMod") {

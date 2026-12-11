@@ -36,12 +36,11 @@ public class PzSdkPlugin implements Plugin<Project> {
         var workshop = pzCore.getExtensions().create("workshop", PzWorkshopExtension.class);
         pzCore.setWorkshop(workshop);
         pzCore.getGameDir().convention(extension.getGameDir());
-        pzCore.getAgentJar().convention(project.getProviders().provider(() -> {
-            var value = project.getProviders().gradleProperty("pzAgentJar").getOrNull();
-            return value != null && !value.isBlank()
-                    ? project.file(value)
-                    : new File(System.getProperty("user.home"), "Zomboid/PzCore/pz-agent.jar");
-        }));
+        pzCore.getAgentJar()
+                .convention(project.getProviders()
+                        .gradleProperty("pzAgentJar")
+                        .map(value -> project.file(value))
+                        .orElse(pzCore.getCacheDir().map(dir -> new File(dir, "PzCore/pz-agent.jar"))));
         var hotReload = project.getProviders().gradleProperty("pzHotReload");
         pzCore.getHotReload()
                 .convention(hotReload.map(value -> !isHotReloadDisabled(value)).orElse(true));

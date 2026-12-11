@@ -231,18 +231,15 @@ only when the game jar's SHA-256 changes.
 Applying the plugin also registers the `pzCore` extension (the old `pzGame` name is kept as
 an alias) and the `prepareRunDir` / `runGame` tasks. These settings configure a dev run in
 the build script; the game's `ProjectZomboid64.json` is only read for launcher defaults.
+`gameDir` is optional: when it is unset, the plugin finds the game through the Steam and
+GOG libraries.
 
 ```kotlin
 pzCore {
-    // Game install. Defaults to pzSdk.gameDir.
-    gameDir.set("C:/Program Files (x86)/Steam/steamapps/common/ProjectZomboid")
-
-    // Agent jar passed as -javaagent. Default: ~/Zomboid/PzCore/pz-agent.jar.
-    agentJar.set(file("tools/pz-agent.jar"))
+    // gameDir is auto-detected (Steam/GOG); set it only to override the detection.
 
     // Hot reload: true by default. Set false (or -PpzHotReload=false) to disable.
     hotReload.set(true)
-    hotReloadDir.set(file("build/classes/java/main"))
 
     // Local mod directories copied into the isolated dev cache by prepareRunDir.
     mods.set(listOf(file("../mod")))
@@ -265,10 +262,14 @@ pzCore {
 }
 ```
 
+`agentJar` follows `cacheDir`, so its default is `Zomboid/PzCore/pz-agent.jar`. In this
+repository, `installAgentJar` copies the freshly built SDK agent there and runs
+automatically before `prepareRunDir`, so the jar usually needs no explicit configuration.
+
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `gameDir` | `Property<String>` | `pzSdk.gameDir` | Project Zomboid install containing `projectzomboid.jar`. |
-| `agentJar` | `Property<File>` | `~/Zomboid/PzCore/pz-agent.jar` | Jar passed as `-javaagent:` (`-PpzAgentJar`). |
+| `gameDir` | `Property<String>` | auto-detected (Steam/GOG) | Project Zomboid install containing `projectzomboid.jar`. Override with `pzSdk.gameDir`, `-Ppzcore.gameDir` or `PZ_GAME_DIR`. |
+| `agentJar` | `Property<File>` | `<cacheDir>/PzCore/pz-agent.jar` | Jar passed as `-javaagent:` (`-PpzAgentJar`). The SDK build's `installAgentJar` task copies the built agent here automatically. |
 | `hotReload` | `Property<Boolean>` | `true` | Enables the dispatcher/watcher (`-PpzHotReload`; empty or `false` disables). |
 | `hotReloadDir` | `Property<File>` | `build/classes/java/main` | Classes directory recompiled on save and watched by the agent. |
 | `mods` | `ListProperty<File>` | empty | Local mod folders installed into the dev cache. |

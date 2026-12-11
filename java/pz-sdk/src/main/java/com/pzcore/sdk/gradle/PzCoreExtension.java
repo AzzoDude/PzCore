@@ -20,10 +20,17 @@ import org.gradle.api.provider.Property;
  * as an alias to the same instance for one release.
  */
 public abstract class PzCoreExtension implements ExtensionAware {
-    /** Game install directory (convention: the {@code pzSdk.gameDir} value). */
+    /**
+     * Game install directory. When unset, the install is auto-detected through the Steam and
+     * GOG libraries (convention: the {@code pzSdk.gameDir} value, itself optional).
+     */
     public abstract Property<String> getGameDir();
 
-    /** Agent jar passed as {@code -javaagent:}. Default: {@code ~/Zomboid/PzCore/pz-agent.jar} (see {@code -PpzAgentJar}). */
+    /**
+     * Agent jar passed as {@code -javaagent:}. Default: {@code <cacheDir>/PzCore/pz-agent.jar}
+     * (project-local {@code Zomboid/PzCore/pz-agent.jar} unless {@code cacheDir} is changed).
+     * Override with {@code -PpzAgentJar}.
+     */
     public abstract Property<File> getAgentJar();
 
     /**

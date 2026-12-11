@@ -133,8 +133,8 @@ public final class RunSupport {
         var agentJar = pzCore.getAgentJar().get();
         if (!agentJar.isFile()) {
             throw new GradleException("The PzCore SDK agent is not installed at " + agentJar
-                    + ". Download the PzCore SDK package from GitHub and run its tools\\setup.ps1 first"
-                    + " (or set pzCore.agentJar / -PpzAgentJar), then run this again.");
+                    + ". Build or copy pz-agent.jar there, or set pzCore.agentJar / -PpzAgentJar,"
+                    + " then run this again.");
         }
         project.getLogger().lifecycle("agent: {}", agentJar);
 
