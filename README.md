@@ -248,9 +248,10 @@ pzCore {
     mods.set(listOf(file("../mod")))
 
     // Workshop mods: readable label + published file ID, or a plain ID.
+    // The last argument enables/disables the entry for this run.
     workshop {
-        mod("Some Workshop Mod", "1234567890")
-        id("2345678901")
+        mod("Some Workshop Mod", "1234567890", true)
+        id("2345678901", false) // skipped: not checked, downloaded or enabled
     }
 
     // Extra JVM args. -Xmx/-Xms replace the launcher's values; required game args
@@ -273,7 +274,7 @@ pzCore {
 | `mods` | `ListProperty<File>` | empty | Local mod folders installed into the dev cache. |
 | `workshopIds` | `ListProperty<String>` | empty | Flat alternative to `workshop { id(...) }` (`-PpzWorkshopIds=111,222`). |
 | `workshopMods` | `MapProperty<String,String>` | empty | Flat alternative to `workshop { mod(...) }` (`label` to ID). |
-| `workshop {}` | nested block | empty | `mod(name,id)` and `id(id)`; merged with the flat entries. |
+| `workshop {}` | nested block | empty | `mod(name,id,enabled)` and `id(id,enabled)`; enabled defaults to `true`. Disabled IDs are skipped entirely and win over flat entries. |
 | `jvmArgs` | `ListProperty<String>` | empty | Extra VM args; `-Xmx`/`-Xms` replace launcher values. |
 | `width`, `height` | `Property<String>` | `1280`, `720` | Window size written to `options.ini` (`-PpzWidth`/`-PpzHeight`). |
 | `cacheDir` | `Property<File>` | `Zomboid/` under the project | Isolated `-cachedir`; dev runs never touch the real save folder. |
@@ -286,6 +287,8 @@ lets `runGame` start the game. A failed download stops the run instead of launch
 without the mod. `runGame` starts the game with the agent, the configured mod paths and,
 when enabled, the hot-reload classes directory. Workshop entries from the nested block,
 `workshopMods` and `workshopIds` are merged and deduplicated by ID (the first label wins).
+An entry with `enabled = false` is removed from the final list even if the same ID appears
+in a flat setting, so the disabled flag always wins.
 
 All settings are lazy Gradle properties (`Property`, `ListProperty`, `MapProperty`), so
 they can also be supplied from `gradle.properties` or the command line, e.g.

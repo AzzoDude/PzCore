@@ -561,6 +561,7 @@ public final class RunSupport {
     /**
      * Merges the nested {@code workshop {}} block, the named {@code workshopMods} map,
      * and the plain {@code workshopIds} list, deduped by workshop ID (first label wins).
+     * IDs marked disabled in the nested block are removed last.
      */
     static List<WorkshopRequest> mergeWorkshopRequests(PzCoreExtension pzCore) {
         var byId = new LinkedHashMap<String, WorkshopRequest>();
@@ -580,6 +581,11 @@ public final class RunSupport {
         for (var id : pzCore.getWorkshopIds().get()) {
             if (id != null && !id.isBlank()) {
                 byId.putIfAbsent(id.trim(), new WorkshopRequest(id.trim(), null));
+            }
+        }
+        for (var id : workshop.getDisabledIds().get()) {
+            if (id != null && !id.isBlank()) {
+                byId.remove(id.trim());
             }
         }
         return new ArrayList<>(byId.values());

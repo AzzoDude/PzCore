@@ -103,6 +103,28 @@ class PzSdkPluginTest {
     }
 
     @Test
+    void disabledWorkshopEntriesAreSkipped() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var workshop = pzCore.getWorkshop();
+        workshop.mod("Enabled Mod", "111111111");
+        workshop.mod("Disabled Mod", "222222222", false);
+        workshop.id("333333333");
+        workshop.id("444444444", false);
+        // Flat entries cannot re-enable an ID that the nested block disabled.
+        pzCore.getWorkshopIds().add("222222222");
+        pzCore.getWorkshopIds().add("555555555");
+
+        var requests = RunSupport.mergeWorkshopRequests(pzCore);
+
+        assertEquals(
+                java.util.List.of("111111111", "333333333", "555555555"),
+                requests.stream().map(RunSupport.WorkshopRequest::id).toList());
+        assertTrue(workshop.getDisabledIds().get().contains("222222222"));
+        assertTrue(workshop.getDisabledIds().get().contains("444444444"));
+    }
+
+    @Test
     void mergeVmArgsLetsUserReplaceHeapButKeepsRequiredArgs() {
         var merged = RunSupport.mergeVmArgs(
                 java.util.List.of("-Xmx3072m", "-Dzomboid.steam=1", "-javaagent:old.jar"),
