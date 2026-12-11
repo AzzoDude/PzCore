@@ -1,0 +1,8 @@
+package com.pzcore.sdk.game;
+
+import java.util.Optional;
+
+@FunctionalInterface
+public interface RegistryReader {
+    Optional<String> read(String key, String name);
+}
