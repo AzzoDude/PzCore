@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.chaoswarehq"
-version = "0.1.1"
+version = "0.2.0"
 
 repositories {
     mavenCentral()
@@ -33,11 +33,11 @@ gradlePlugin {
     plugins {
         create("pzSdk") {
             id = "com.chaoswarehq.pz-sdk"
-            displayName = "PzCore zombie stub harvester"
+            displayName = "PzCore SDK"
             description =
-                "Generates zombie.jar API stubs from a local Project Zomboid install for compile-time use in the IDE"
+                "Project Zomboid development tools: zombie.jar API stubs from a local install for compile-time use in the IDE"
             implementationClass = "com.pzcore.sdk.gradle.PzSdkPlugin"
-            tags.set(listOf("pzcore", "project-zomboid", "stubs"))
+            tags.set(listOf("pzcore", "project-zomboid", "stubs", "dev-tools"))
             compatibility {
                 features {
                     configurationCache = true

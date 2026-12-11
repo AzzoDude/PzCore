@@ -18,13 +18,13 @@ class HarvesterTest {
 
     @Test
     void writesOriginalClasses() throws IOException {
-        var source = TestJar.write(temp.resolve("game.jar"), "com/pzcore/stub/fixture/ApiRoot.class");
+        var source = TestJar.write(temp.resolve("game.jar"), "com/pzcore/sdk/fixture/ApiRoot.class");
         var output = temp.resolve("out");
         try (var jar = GameJar.open(source)) {
-            var count = Harvester.harvest(jar, Set.of("com/pzcore/stub/fixture/ApiRoot"), output);
+            var count = Harvester.harvest(jar, Set.of("com/pzcore/sdk/fixture/ApiRoot"), output);
             assertEquals(1, count);
         }
-        assertTrue(Files.isRegularFile(output.resolve("com/pzcore/stub/fixture/ApiRoot.class")));
+        assertTrue(Files.isRegularFile(output.resolve("com/pzcore/sdk/fixture/ApiRoot.class")));
     }
 
     @Test

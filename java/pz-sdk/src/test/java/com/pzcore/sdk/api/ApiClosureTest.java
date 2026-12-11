@@ -24,18 +24,18 @@ class ApiClosureTest {
         var jar = TestJar.write(
                 temp.resolve("fixture.jar"),
                 "zombie/fixture/GameClass.class",
-                "com/pzcore/stub/fixture/ApiRoot.class",
-                "com/pzcore/stub/fixture/ApiMiddle.class",
-                "com/pzcore/stub/fixture/ApiExternal.class",
-                "com/pzcore/stub/fixture/ApiException.class");
+                "com/pzcore/sdk/fixture/ApiRoot.class",
+                "com/pzcore/sdk/fixture/ApiMiddle.class",
+                "com/pzcore/sdk/fixture/ApiExternal.class",
+                "com/pzcore/sdk/fixture/ApiException.class");
 
         assertEquals(
                 Set.of(
                         "zombie/fixture/GameClass",
-                        "com/pzcore/stub/fixture/ApiRoot",
-                        "com/pzcore/stub/fixture/ApiMiddle",
-                        "com/pzcore/stub/fixture/ApiExternal",
-                        "com/pzcore/stub/fixture/ApiException"),
+                        "com/pzcore/sdk/fixture/ApiRoot",
+                        "com/pzcore/sdk/fixture/ApiMiddle",
+                        "com/pzcore/sdk/fixture/ApiExternal",
+                        "com/pzcore/sdk/fixture/ApiException"),
                 new ApiClosure(jar).classes());
     }
 

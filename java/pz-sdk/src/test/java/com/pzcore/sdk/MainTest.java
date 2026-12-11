@@ -22,10 +22,10 @@ class MainTest {
                 game.resolve("projectzomboid.jar"),
                 "zombie/gameStates/MainScreenState.class",
                 "zombie/fixture/GameClass.class",
-                "com/pzcore/stub/fixture/ApiRoot.class",
-                "com/pzcore/stub/fixture/ApiMiddle.class",
-                "com/pzcore/stub/fixture/ApiExternal.class",
-                "com/pzcore/stub/fixture/ApiException.class");
+                "com/pzcore/sdk/fixture/ApiRoot.class",
+                "com/pzcore/sdk/fixture/ApiMiddle.class",
+                "com/pzcore/sdk/fixture/ApiExternal.class",
+                "com/pzcore/sdk/fixture/ApiException.class");
         var output = temp.resolve("libs").resolve("zombie.jar");
 
         var exit = Main.run(new String[] {"stub", "--output", output.toString(), "--game-dir", game.toString()});
@@ -35,7 +35,7 @@ class MainTest {
         try (var zip = new ZipFile(output.toFile())) {
             assertNotNull(zip.getEntry("META-INF/MANIFEST.MF"));
             assertNotNull(zip.getEntry("zombie/fixture/GameClass.class"));
-            assertNotNull(zip.getEntry("com/pzcore/stub/fixture/ApiRoot.class"));
+            assertNotNull(zip.getEntry("com/pzcore/sdk/fixture/ApiRoot.class"));
         }
     }
 

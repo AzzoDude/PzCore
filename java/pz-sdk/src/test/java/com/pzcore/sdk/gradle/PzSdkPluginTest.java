@@ -58,10 +58,10 @@ class PzSdkPluginTest {
                 gameDir.resolve("projectzomboid.jar"),
                 "zombie/gameStates/MainScreenState.class",
                 "zombie/fixture/GameClass.class",
-                "com/pzcore/stub/fixture/ApiRoot.class",
-                "com/pzcore/stub/fixture/ApiMiddle.class",
-                "com/pzcore/stub/fixture/ApiExternal.class",
-                "com/pzcore/stub/fixture/ApiException.class");
+                "com/pzcore/sdk/fixture/ApiRoot.class",
+                "com/pzcore/sdk/fixture/ApiMiddle.class",
+                "com/pzcore/sdk/fixture/ApiExternal.class",
+                "com/pzcore/sdk/fixture/ApiException.class");
 
         var extension = (PzSdkExtension) project.getExtensions().getByName("pzSdk");
         extension.getGameDir().set(gameDir.toString());

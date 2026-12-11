@@ -6,4 +6,4 @@ plugins {
 
 rootProject.name = "pzcore-java"
 
-include("pz-agent", "pz-stub")
+include("pz-agent", "pz-sdk")

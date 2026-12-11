@@ -40,9 +40,8 @@ public abstract class GenerateZombieStubsTask extends DefaultTask {
         var output = getOutputJar().get().getAsFile().toPath();
         var installs = PzGameLocator.windows(gameDir()).findAll();
         if (installs.isEmpty()) {
-            throw new GradleException(
-                    "Project Zomboid install not found. Set pzSdk.gameDir, the pzcore.gameDir project"
-                            + " property, or the PZ_GAME_DIR environment variable.");
+            throw new GradleException("Project Zomboid install not found. Set pzSdk.gameDir, the pzcore.gameDir project"
+                    + " property, or the PZ_GAME_DIR environment variable.");
         }
         if (installs.size() > 1) {
             throw new GradleException(

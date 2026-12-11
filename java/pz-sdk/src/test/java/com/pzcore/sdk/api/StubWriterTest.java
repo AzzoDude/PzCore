@@ -22,8 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class StubWriterTest {
-    private static final String ROOT = "com/pzcore/stub/fixture/ApiRoot";
-    private static final String MIDDLE = "com/pzcore/stub/fixture/ApiMiddle";
+    private static final String ROOT = "com/pzcore/sdk/fixture/ApiRoot";
+    private static final String MIDDLE = "com/pzcore/sdk/fixture/ApiMiddle";
 
     @TempDir
     Path temp;
