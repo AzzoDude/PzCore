@@ -9,6 +9,7 @@ import com.pzcore.agent.transform.HookInjector;
 import com.pzcore.agent.transform.PzCoreTransformer;
 import com.pzcore.agent.transform.TransformStats;
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.InvalidPathException;
@@ -111,6 +112,7 @@ public final class PzCoreAgent {
         var hotReloadDir = hotReloadDir();
         if (hotReloadDir == null) {
             appendModJars(inst, mods.jars());
+            warnInstanceHooks(mods.registry());
         } else {
             startHotReload(mods, hotReloadDir);
         }
@@ -145,15 +147,36 @@ public final class PzCoreAgent {
             }
             var loader = new URLClassLoader(urls.toArray(URL[]::new), PzCoreAgent.class.getClassLoader());
             HotReload.enable(LOG);
-            for (var hooks : mods.registry().all().values()) {
-                for (var hook : hooks) {
-                    HotReload.register(hook, loader);
-                }
-            }
+            HotReload.registerAll(
+                    mods.registry().all().values().stream()
+                            .flatMap(List::stream)
+                            .toList(),
+                    loader);
             HotReload.watch(classesDir, urls.toArray(URL[]::new), mods.registry());
             LOG.log("hot reload: watching " + classesDir);
         } catch (Throwable t) {
             LOG.log("hot reload unavailable: " + t.getClass().getName());
+        }
+    }
+
+    /** Instance patches run only through the hot-reload dispatcher; say so in direct mode. */
+    private static void warnInstanceHooks(com.pzcore.agent.hooks.HookRegistry registry) {
+        for (var hooks : registry.all().values()) {
+            for (var hook : hooks) {
+                try {
+                    var owner = Class.forName(
+                            hook.hookClass().replace('/', '.'), false, PzCoreAgent.class.getClassLoader());
+                    var type = java.lang.invoke.MethodType.fromMethodDescriptorString(
+                            hook.hookDescriptor(), owner.getClassLoader());
+                    var method = owner.getMethod(hook.hookMethod(), type.parameterArray());
+                    if (!Modifier.isStatic(method.getModifiers())) {
+                        LOG.log("instance hook " + hook.hookClass().replace('/', '.') + "#" + hook.hookMethod()
+                                + " requires hot reload (pzcore.hotReload) - not run in direct mode");
+                    }
+                } catch (Throwable _) {
+                    // Class/method not loadable here; discovery already reported it.
+                }
+            }
         }
     }
 

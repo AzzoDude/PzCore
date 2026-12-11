@@ -14,9 +14,11 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipFile;
 
 /**
- * Scans one mod jar and extracts hook candidates: public static methods named
+ * Scans one mod jar and extracts hook candidates: public methods named
  * {@code onEnter*}/{@code onExit*} (bare {@code onEnter}/{@code onExit} target the lifecycle
- * methods of the same name). Anything rejected here is reported as a
+ * methods of the same name). Static methods run anywhere; instance methods run through the
+ * hot-reload dispatcher, which binds one instance per hook class (public no-arg constructor
+ * required). Anything rejected here is reported as a
  * {@link LoadedMods.Skipped} diagnostic, not logged.
  */
 final class HookDiscovery {
@@ -157,7 +159,7 @@ final class HookDiscovery {
                         hookClass,
                         methodName,
                         descriptor,
-                        methodName + " must be public static with a supported signature");
+                        methodName + " must be public with a supported signature");
                 continue;
             }
             candidates.add(new Candidate(
@@ -231,8 +233,6 @@ final class HookDiscovery {
         var flags = method.flags();
         var signature = MethodSignature.parse(descriptor);
         var cancels = phase == MethodHook.Phase.ENTER && signature.returnType().equals("Z");
-        return flags.has(AccessFlag.PUBLIC)
-                && flags.has(AccessFlag.STATIC)
-                && (signature.returnsVoid() || cancels || phase == MethodHook.Phase.EXIT);
+        return flags.has(AccessFlag.PUBLIC) && (signature.returnsVoid() || cancels || phase == MethodHook.Phase.EXIT);
     }
 }

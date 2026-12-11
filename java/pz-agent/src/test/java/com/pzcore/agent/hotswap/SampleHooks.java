@@ -2,7 +2,7 @@ package com.pzcore.agent.hotswap;
 
 /** Hook fixture with two interchangeable implementations for the hot reload test. */
 public final class SampleHooks {
-    private SampleHooks() {}
+    public SampleHooks() {}
 
     public static String hello() {
         return "HelloWorld";
@@ -20,5 +20,11 @@ public final class SampleHooks {
 
     public static void onStatikAgain(int value) {
         last = value * 2;
+    }
+
+    public static int instanceCalls;
+
+    public void onEnterInstance(String value) {
+        instanceCalls++;
     }
 }

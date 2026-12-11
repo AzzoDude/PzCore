@@ -13,6 +13,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.AccessFlag;
+import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.FileSystems;
@@ -20,6 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchService;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -76,33 +79,52 @@ public final class HotReload {
 
     /** Creates the dispatcher for a hook once and binds it to the hook method in {@code loader}. */
     public static ClassDesc register(MethodHook hook, ClassLoader loader) {
-        var existing = DISPATCHERS.get(key(hook));
-        if (existing != null) {
-            return existing.owner();
+        registerAll(List.of(hook), loader);
+        return dispatcherFor(hook);
+    }
+
+    /**
+     * Creates dispatchers for all hooks in two phases: first define and publish every
+     * dispatcher, then resolve handles. Resolving a hook can trigger transformation of
+     * its target class, which must already find every dispatcher's owner - hooks
+     * registered later would otherwise be injected as direct calls.
+     */
+    public static void registerAll(List<MethodHook> hooks, ClassLoader loader) {
+        var pending = new ArrayList<MethodHook>();
+        for (var hook : hooks) {
+            if (DISPATCHERS.containsKey(key(hook))) {
+                continue;
+            }
+            synchronized (DISPATCHERS) {
+                if (DISPATCHERS.containsKey(key(hook))) {
+                    continue;
+                }
+                var id = NEXT_ID.getAndIncrement();
+                if (id >= MAX_DISPATCHERS) {
+                    logger.log("hot reload: dispatcher limit reached, hook " + hook.hookMethod() + " stays static");
+                    continue;
+                }
+                var owner = ClassDesc.of("com.pzcore.agent.hotswap.Dispatch" + id);
+                try {
+                    var bytes = dispatcherBytes(owner, id, hook.hookSignature().type());
+                    MethodHandles.lookup().defineClass(bytes);
+                    DISPATCHERS.put(key(hook), new Dispatcher(id, owner));
+                    pending.add(hook);
+                } catch (Throwable t) {
+                    logger.log("hot reload: no dispatcher for " + hook.hookMethod() + ": " + t);
+                }
+            }
         }
-        synchronized (DISPATCHERS) {
-            existing = DISPATCHERS.get(key(hook));
-            if (existing != null) {
-                return existing.owner();
+        for (var hook : pending) {
+            var dispatcher = DISPATCHERS.get(key(hook));
+            if (dispatcher == null) {
+                continue;
             }
-            var id = NEXT_ID.getAndIncrement();
-            if (id >= MAX_DISPATCHERS) {
-                logger.log("hot reload: dispatcher limit reached, hook " + hook.hookMethod() + " stays static");
-                return null;
-            }
-            var owner = ClassDesc.of("com.pzcore.agent.hotswap.Dispatch" + id);
             try {
-                var bytes = dispatcherBytes(owner, id, hook.hookSignature().type());
-                MethodHandles.lookup().defineClass(bytes);
-                // Publish before resolving: resolving loads the hook class, which can
-                // trigger transformation of the target class on this same thread.
-                DISPATCHERS.put(key(hook), new Dispatcher(id, owner));
-                HANDLES.set(id, resolve(hook, loader));
-                return owner;
+                HANDLES.set(dispatcher.id(), resolve(hook, loader));
             } catch (Throwable t) {
                 DISPATCHERS.remove(key(hook));
                 logger.log("hot reload: no dispatcher for " + hook.hookMethod() + ": " + t);
-                return null;
             }
         }
     }
@@ -202,6 +224,21 @@ public final class HotReload {
     private static MethodHandle resolve(MethodHook hook, ClassLoader loader) throws ReflectiveOperationException {
         var owner = Class.forName(hook.hookClass().replace('/', '.'), false, loader);
         var type = MethodType.fromMethodDescriptorString(hook.hookDescriptor(), loader);
+        var method = owner.getMethod(hook.hookMethod(), type.parameterArray());
+        if (!Modifier.isStatic(method.getModifiers())) {
+            // Instance patch: bind one fresh instance (public no-arg constructor required),
+            // so the dispatcher call keeps the plain (target...) signature shape.
+            var instance = owner.getConstructor().newInstance();
+            try {
+                return MethodHandles.publicLookup()
+                        .findVirtual(owner, hook.hookMethod(), type)
+                        .bindTo(instance);
+            } catch (IllegalAccessException _) {
+                return MethodHandles.privateLookupIn(owner, MethodHandles.lookup())
+                        .findVirtual(owner, hook.hookMethod(), type)
+                        .bindTo(instance);
+            }
+        }
         try {
             return MethodHandles.publicLookup().findStatic(owner, hook.hookMethod(), type);
         } catch (IllegalAccessException _) {
