@@ -26,12 +26,6 @@ Copy this folder to the game mod store:
 %USERPROFILE%\Zomboid\mods\PzCore\
 ```
 
-or to the PzCore drop folder for agent-only testing:
-
-```text
-%USERPROFILE%\Zomboid\PzCore\mods\PzCore\
-```
-
 ## Publishing to the Workshop
 
 1. Copy the mod to `%USERPROFILE%\Zomboid\Workshop\PzCore\Contents\mods\PzCore\`

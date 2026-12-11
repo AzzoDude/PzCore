@@ -167,7 +167,7 @@ public final class PzCoreAgent {
             }
         }
         var zomboid = Path.of(System.getProperty("user.home"), "Zomboid");
-        return List.of(zomboid.resolve("PzCore").resolve("mods"), zomboid.resolve("mods"));
+        return List.of(zomboid.resolve("mods"));
     }
 
     private static Outcome evaluate(String args) {

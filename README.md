@@ -36,7 +36,7 @@ Around the agent, the project provides the rest of the modding toolchain:
    `premain`, before the game's main class runs, the agent registers a
    `ClassFileTransformer`. It is fail-open by design: if the agent, a mod, or a single hook
    fails, that piece is disabled and the game still starts.
-2. **Discovery.** Mod jars are collected recursively from `~/Zomboid/PzCore/mods` and
+2. **Discovery.** Mod jars are collected recursively from the official mod store
    `~/Zomboid/mods` (including the Workshop layout `<ModID>/<version>/media/java/*.jar`).
    Hook methods are found by convention: `public static onEnter<Method>` and
    `onExit<Method>`. No annotations, manifests, or target strings are needed.
@@ -64,9 +64,9 @@ invalid signature, and can require signatures with `-Dpzcore.mods.requireSigned=
 
 ## Mod hooks
 
-The agent scans jars in `~/Zomboid/PzCore/mods` (the PzCore drop folder) and the official
-Project Zomboid mod store `~/Zomboid/mods` recursively (`<ModID>/<version>/media/java/*.jar`),
-then binds hook methods by name. Mods do not declare targets, annotations, or manifest entries.
+The agent scans jars in the official Project Zomboid mod store `~/Zomboid/mods` recursively
+(`<ModID>/<version>/media/java/*.jar`), then binds hook methods by name. Mods do not declare
+targets, annotations, or manifest entries.
 
 ```java
 public static void onExitRenderBackground(MainScreenState self) {
@@ -101,7 +101,7 @@ loads a jar whose signature is invalid. Require signatures with
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Dpzcore.agent.enabled=false` | `true` | kill switch: the agent registers nothing |
-| `-Dpzcore.mods=<path>` | two mod roots | scans only this mod folder |
+| `-Dpzcore.mods=<path>` | official mod store | scans only this mod folder |
 | `-Dpzcore.mods.requireSigned=true` | `false` | refuses unsigned mod jars |
 | `-Dpzcore.gameJar=<path>` | from `java.class.path` | game jar used to resolve static targets |
 | `-Dpzcore.stats=true` | `false` | logs transform statistics at shutdown |
@@ -128,7 +128,7 @@ APIs differ:
 | --- | --- | --- |
 | Declaring a hook | convention: `onEnterX` / `onExitX` method names | `@Patch(className, methodName)` annotations |
 | Bytecode engine | `java.lang.classfile` (JDK) | [ByteBuddy](https://bytebuddy.net/) |
-| Loading mod jars | scans `~/Zomboid/PzCore/mods` and `~/Zomboid/mods` | `mod.info`: `require=\ZombieBuddy`, `javaJarFile`, `javaPkgName` |
+| Loading mod jars | scans `~/Zomboid/mods` | `mod.info`: `require=\ZombieBuddy`, `javaJarFile`, `javaPkgName` |
 | Hook bindings | parameters mirror the target; receiver first, `Throwable` / result last | `@Patch.This`, `Argument`, `Return`, `Thrown`, `Field`, `Local`, `VarHandle`, `SuperCall` |
 | Lua exposure | - | Java classes and globals exposed to Lua |
 | Agent dependencies | none (`java.base` only) | ByteBuddy, native loader on Windows |
@@ -209,6 +209,6 @@ cd PzCoreTemplate
 ./gradlew jar
 ```
 
-Copy the built jar into `%USERPROFILE%\Zomboid\PzCore\mods`, or run `./gradlew deployMod`.
+Copy the built jar into `%USERPROFILE%\Zomboid\mods`, or run `./gradlew deployMod`.
 Rename the `com.example` group and the `com.example.pz` package to your own mod id before
 publishing.

@@ -73,13 +73,10 @@ try {
         throw 'pz-agent.jar not found. Pass -AgentJar or build it first.'
     }
     New-Item -ItemType Directory -Force -Path $PzCoreHome | Out-Null
-    $PzCoreMods = Join-Path $PzCoreHome 'mods'
-    New-Item -ItemType Directory -Force -Path $PzCoreMods | Out-Null
     $InstalledAgent = Join-Path $PzCoreHome 'pz-agent.jar'
     Copy-Item -LiteralPath $Source -Destination $InstalledAgent -Force
     Write-Ok $InstalledAgent
-    Write-Ok "PzCore mods: $PzCoreMods"
-    Write-Ok "game mods:   $(Join-Path $env:USERPROFILE 'Zomboid\mods')"
+    Write-Ok "game mods: $(Join-Path $env:USERPROFILE 'Zomboid\mods')"
 
     Write-Step 'Adding the agent to the game launch'
     $Config = Join-Path $GameDir $ConfigName
@@ -112,7 +109,7 @@ try {
     Write-Step 'Verifying with the game runtime'
     $GameJava = Join-Path $GameDir 'jre64\bin\java.exe'
     $Java = if (Test-Path -LiteralPath $GameJava) { $GameJava } else { (Get-Command java).Source }
-    $Output = (& $Java "-Dpzcore.mods=$PzCoreMods" "-javaagent:$InstalledAgent" -version 2>&1) -join "`n"
+    $Output = (& $Java "-javaagent:$InstalledAgent" -version 2>&1) -join "`n"
     if ($Output -notmatch '\[PzAgent\] loaded') {
         throw "The agent did not load:`n$Output"
     }
