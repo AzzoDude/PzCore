@@ -1,5 +1,8 @@
 import com.diffplug.gradle.spotless.SpotlessExtension
 import de.thetaphi.forbiddenapis.gradle.CheckForbiddenApis
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 import net.ltgt.gradle.errorprone.errorprone
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.bundling.Jar
@@ -10,7 +13,7 @@ plugins {
     alias(libs.plugins.spotless) apply false
     alias(libs.plugins.forbiddenapis) apply false
     alias(libs.plugins.errorprone) apply false
-    id("com.chaoswarehq.pzcore-sdk") version "0.5.1"
+    id("com.chaoswarehq.pzcore-sdk") version "0.7.2"
 }
 
 subprojects {
@@ -72,19 +75,19 @@ subprojects {
 }
 
 val pzModsDir = providers.gradleProperty("pzModsDir").map { file(it) }
-// Dev cache lives in the project-local Zomboid folder (kept across cleans);
-// dev runs never read or write the real ~/Zomboid save folder.
-val pzRunDir = layout.projectDirectory.dir("../Zomboid")
 val pzModSource = rootDir.parentFile.resolve("mod")
 
 // All run/prepare/watcher logic lives in the pzcore-sdk plugin (prepareRunDir and
-// runGame tasks); this project only declares its pzGame overrides: the freshly
-// built SDK agent jar, the repo-root Zomboid/ cache, and this repo's mod.
+// runGame tasks); this project only declares its pzCore overrides: the freshly
+// built SDK agent jar and the repo-root Zomboid/ cache (kept across cleans; dev
+// runs never read or write the real ~/Zomboid save folder).
 evaluationDependsOn(":pz-agent")
-pzGame {
-    agentJar.convention(project(":pz-agent").tasks.named<Jar>("jar").map { it.archiveFile.get().asFile })
-    cacheDir.set(pzRunDir.asFile)
-    mods.set(listOf(pzModSource))
+pzCore {
+    agentJar.convention(
+        project(":pz-agent").tasks.named<Jar>("jar").map { it.archiveFile.get().asFile }
+    )
+    cacheDir.set(file("../Zomboid"))
+    mods.set(listOf(file("../mod")))
 }
 
 tasks.register<Copy>("deployMod") {
@@ -98,15 +101,63 @@ tasks.register<Copy>("deployMod") {
     )
 }
 
-// PzCore SDK distribution (GitHub only): SDK agent jar + SDK mod + setup script.
-// The workshop package below is the separate end-user "PzCore" distribution.
+// Stages the portable SteamCMD bootstrap under tools\steamcmd\ (next to setup.ps1,
+// outside build/ so gradle clean keeps it; the folder is gitignored - never committed).
+// Downloaded once from Valve's official installer URL when missing; setup.ps1 installs
+// it to ~/Zomboid/PzCore/steamcmd and runs it once so SteamCMD self-updates there.
+tasks.register("stageSteamCmd") {
+    group = "pzcore"
+    description = "Downloads the official SteamCMD bootstrap into tools/steamcmd when missing."
+    notCompatibleWithConfigurationCache("Downloads from the network and writes outside the build directory.")
+    val steamCmdExe = rootDir.parentFile.resolve("tools/steamcmd/steamcmd.exe")
+    doLast {
+        if (steamCmdExe.isFile) {
+            val hash =
+                MessageDigest.getInstance("SHA-256")
+                    .digest(steamCmdExe.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            logger.lifecycle("steamcmd bootstrap: {} ({} bytes, sha256 {})", steamCmdExe, steamCmdExe.length(), hash)
+            return@doLast
+        }
+        val dir = steamCmdExe.parentFile
+        dir.mkdirs()
+        val url = "https://client-update.steamstatic.com/installer/steamcmd.zip"
+        logger.lifecycle("Downloading SteamCMD bootstrap from {} to {} ...", url, dir)
+        val canonicalDir = dir.canonicalFile
+        URI.create(url).toURL().openStream().use { download ->
+            ZipInputStream(download).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val outFile = File(dir, entry.name)
+                    check(outFile.canonicalFile.toPath().startsWith(canonicalDir.toPath())) {
+                        "Bad zip entry: ${entry.name}"
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile.mkdirs()
+                        outFile.outputStream().use { zis.copyTo(it) }
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        check(steamCmdExe.isFile) { "steamcmd.exe missing after extracting $url" }
+        logger.lifecycle("steamcmd bootstrap staged: {} ({} bytes)", steamCmdExe, steamCmdExe.length())
+    }
+}
+
+// PzCore SDK distribution (GitHub only): SDK agent jar + SDK mod + setup script +
+// portable SteamCMD bootstrap. The workshop package below is the separate
+// end-user "PzCore" distribution (no SteamCMD).
 tasks.register<Zip>("sdkPackage") {
     group = "pzcore"
-    description = "Bundles the PzCore SDK distribution (SDK agent, mod, setup) for GitHub releases."
-    dependsOn(":pz-agent:jar")
+    description = "Bundles the PzCore SDK distribution (SDK agent, mod, setup, SteamCMD) for GitHub releases."
+    dependsOn(":pz-agent:jar", "stageSteamCmd")
     archiveFileName = "pzcore-sdk.zip"
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     from(rootDir.parentFile.resolve("tools/setup.ps1")) { into("tools") }
+    from(rootDir.parentFile.resolve("tools/steamcmd")) { into("tools/steamcmd") }
     from(project(":pz-agent").tasks.named<Jar>("jar").flatMap { it.archiveFile }) {
         into("tools")
         rename { "pz-agent-sdk.jar" }

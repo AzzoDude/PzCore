@@ -51,18 +51,91 @@ class PzSdkPluginTest {
     }
 
     @Test
-    void registersPzGameExtensionWithDefaults() {
+    void registersPzCoreExtensionWithDefaultsAndPzGameAlias() {
         var project = newProject();
 
-        var pzGame = (PzGameExtension) project.getExtensions().getByName("pzGame");
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
 
-        assertEquals("1280", pzGame.getWidth().get());
-        assertEquals("720", pzGame.getHeight().get());
-        assertTrue(pzGame.getHotReload().get());
-        assertTrue(pzGame.getCacheDir().get().toPath().endsWith(Path.of("Zomboid")));
-        assertTrue(pzGame.getAgentJar().get().toPath().endsWith(Path.of("Zomboid", "PzCore", "pz-agent.jar")));
-        assertTrue(pzGame.getWorkshopIds().get().isEmpty());
-        assertTrue(pzGame.getMods().get().isEmpty());
+        assertEquals("1280", pzCore.getWidth().get());
+        assertEquals("720", pzCore.getHeight().get());
+        assertTrue(pzCore.getHotReload().get());
+        assertTrue(pzCore.getCacheDir().get().toPath().endsWith(Path.of("Zomboid")));
+        assertTrue(pzCore.getAgentJar().get().toPath().endsWith(Path.of("Zomboid", "PzCore", "pz-agent.jar")));
+        assertTrue(pzCore.getWorkshopIds().get().isEmpty());
+        assertTrue(pzCore.getWorkshopMods().get().isEmpty());
+        assertTrue(pzCore.getMods().get().isEmpty());
+        org.junit.jupiter.api.Assertions.assertSame(
+                pzCore, project.getExtensions().getByName("pzGame"), "pzGame must alias the pzCore instance");
+    }
+
+    @Test
+    void workshopModHelperAddsNamedEntryAndMergesWithPlainIds() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        pzCore.workshopMod("Some Workshop Mod", "1234567890");
+        pzCore.getWorkshopIds().add("2345678901");
+        pzCore.getWorkshopIds().add("1234567890");
+
+        var requests = RunSupport.mergeWorkshopRequests(pzCore);
+
+        assertEquals(2, requests.size());
+        assertEquals("1234567890", requests.get(0).id());
+        assertEquals("Some Workshop Mod", requests.get(0).label());
+        assertEquals("2345678901", requests.get(1).id());
+    }
+
+    @Test
+    void nestedWorkshopBlockMergesWithFlatEntries() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        pzCore.getWorkshop().mod("Nested Mod", "3456789012");
+        pzCore.getWorkshop().id("4567890123");
+        pzCore.workshopMod("Flat Mod", "5678901234");
+
+        var requests = RunSupport.mergeWorkshopRequests(pzCore);
+
+        assertEquals(3, requests.size());
+        assertEquals("3456789012", requests.get(0).id());
+        assertEquals("Nested Mod", requests.get(0).label());
+        assertEquals("5678901234", requests.get(1).id());
+        assertEquals("Flat Mod", requests.get(1).label());
+        assertEquals("4567890123", requests.get(2).id());
+    }
+
+    @Test
+    void mergeVmArgsLetsUserReplaceHeapButKeepsRequiredArgs() {
+        var merged = RunSupport.mergeVmArgs(
+                java.util.List.of("-Xmx3072m", "-Dzomboid.steam=1", "-javaagent:old.jar"),
+                java.util.List.of("-Xmx4096m", "-Dzomboid.steam=0", "-Dmy.custom=1"));
+
+        assertEquals(1, merged.stream().filter(arg -> arg.startsWith("-Xmx")).count());
+        assertTrue(merged.contains("-Xmx4096m"));
+        assertTrue(merged.contains("-Dzomboid.steam=1"));
+        assertFalse(merged.contains("-Dzomboid.steam=0"));
+        assertTrue(merged.contains("-Dmy.custom=1"));
+        assertTrue(merged.contains("--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED"));
+        assertTrue(merged.stream().noneMatch(arg -> arg.startsWith("-javaagent:")));
+    }
+
+    @Test
+    void formatsReadableModListEntries() {
+        var entries = java.util.List.of(
+                new RunSupport.ModEntry("PzCore SDK", "PzCore", "local", "C:/mods/PzCore", null),
+                new RunSupport.ModEntry(
+                        "Some Workshop Mod", "SomeModId", "workshop 1234567890", "C:/content/123", "1234567890"));
+
+        var text = RunSupport.formatEntries(entries);
+
+        assertTrue(text.contains("PzCore SDK (PzCore) [local] C:/mods/PzCore"));
+        assertTrue(text.contains("Some Workshop Mod (SomeModId) [workshop 1234567890] C:/content/123"));
+    }
+
+    @Test
+    void parsesModInfoName() throws IOException {
+        var info = temp.resolve("mod.info");
+        Files.writeString(info, "name=Readable Name\nid=SomeModId\n");
+
+        assertEquals("Readable Name", RunSupport.parseName(info).orElse(""));
     }
 
     @Test

@@ -1,7 +1,9 @@
 package com.pzcore.sdk.gradle;
 
 import java.io.File;
+import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
 
 /**
@@ -13,8 +15,11 @@ import org.gradle.api.provider.Property;
  * config is only read for its defaults (classpath, main class, base VM args); the
  * agent entry is supplied by this extension. Defaults come from the matching
  * {@code pz*} Gradle properties where one exists.
+ *
+ * <p>Registered under the {@code pzCore} name; the legacy {@code pzGame} name is kept
+ * as an alias to the same instance for one release.
  */
-public abstract class PzGameExtension {
+public abstract class PzCoreExtension implements ExtensionAware {
     /** Game install directory (convention: the {@code pzSdk.gameDir} value). */
     public abstract Property<String> getGameDir();
 
@@ -27,13 +32,45 @@ public abstract class PzGameExtension {
     /** Classes directory the compile-on-save watcher recompiles into and the agent watches. */
     public abstract Property<File> getHotReloadDir();
 
-    /** Extra mod directories appended to the dev cache mods dir (see {@code -PpzWorkshopIds} for Workshop mods). */
+    /** Local mod directories installed into the dev cache on every prepare (see {@code -PpzWorkshopIds} for Workshop mods). */
     public abstract ListProperty<File> getMods();
 
-    /** Steam Workshop item IDs to enable for dev runs (see {@code -PpzWorkshopIds=111,222}). */
+    /** Steam Workshop item IDs installed for dev runs (see {@code -PpzWorkshopIds=111,222}). Plain IDs; prefer the named {@link #getWorkshopMods()} entries for readability. */
     public abstract ListProperty<String> getWorkshopIds();
 
-    /** Extra JVM arguments appended after the launcher config's own VM args. */
+    /**
+     * Named Steam Workshop items to install for dev runs: readable label to published
+     * file ID. The label is shown in logs before download; after install the name from
+     * the mod's own {@code mod.info} wins. Merged with {@link #getWorkshopIds()}.
+     */
+    public abstract MapProperty<String, String> getWorkshopMods();
+
+    /** Adds a named Workshop item, e.g. {@code workshopMod("Some Mod", "1234567890")}. */
+    public void workshopMod(String name, String workshopId) {
+        getWorkshopMods().put(name.trim(), workshopId.trim());
+    }
+
+    private PzWorkshopExtension workshop;
+
+    /**
+     * Workshop mods as a nested block, e.g.
+     * {@code workshop { mod("Some Mod", "1234567890"); id("2345678901") }}.
+     * Merged with {@link #getWorkshopMods()} and {@link #getWorkshopIds()}.
+     * Registered as the {@code workshop} nested extension by the plugin.
+     */
+    public PzWorkshopExtension getWorkshop() {
+        return workshop;
+    }
+
+    void setWorkshop(PzWorkshopExtension workshop) {
+        this.workshop = workshop;
+    }
+
+    /**
+     * Extra JVM arguments appended after the launcher config's own VM args and before
+     * the agent arguments. A user {@code -Xmx}/{@code -Xms} replaces the launcher's;
+     * the arguments the game requires to run cannot be overridden here.
+     */
     public abstract ListProperty<String> getJvmArgs();
 
     /** Window width for the isolated dev cache options. Default: 1280 (see {@code -PpzWidth}). */

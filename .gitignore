@@ -22,6 +22,8 @@ replay_pid*
 
 .gradle/
 build/
+# Portable SteamCMD bootstrap staged by the stageSteamCmd packaging task (downloaded, never committed)
+/tools/steamcmd/
 .gradletasknamecache
 gradle-app.setting
 

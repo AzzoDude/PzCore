@@ -13,7 +13,8 @@ import org.gradle.api.tasks.compile.JavaCompile;
  * Generates {@code zombie.jar} API stubs from the local Project Zomboid install and puts
  * them on the compile classpath, so game classes are available to the IDE right after a
  * Gradle sync/build. Apply together with {@code java}; run {@code generateZombieStubs} (or
- * any compile) to harvest.
+ * any compile) to harvest. Also registers the {@code prepareRunDir} and {@code runGame}
+ * tasks driven by the {@code pzCore} extension (aliased as {@code pzGame}).
  */
 public class PzSdkPlugin implements Plugin<Project> {
     @Override
@@ -23,25 +24,29 @@ public class PzSdkPlugin implements Plugin<Project> {
                 .getGameDir()
                 .convention(project.getProviders()
                         .gradleProperty("pzcore.gameDir")
+                        .orElse(project.getProviders().gradleProperty("pzGameDir"))
                         .orElse(project.getProviders().environmentVariable("PZ_GAME_DIR")));
         extension
                 .getOutputJar()
                 .convention(project.getLayout().getBuildDirectory().file("generated/pzcore-stubs/zombie.jar"));
 
-        var pzGame = project.getExtensions().create("pzGame", PzGameExtension.class);
-        pzGame.getGameDir().convention(extension.getGameDir());
-        pzGame.getAgentJar().convention(project.getProviders().provider(() -> {
+        var pzCore = project.getExtensions().create("pzCore", PzCoreExtension.class);
+        project.getExtensions().add("pzGame", pzCore);
+        var workshop = pzCore.getExtensions().create("workshop", PzWorkshopExtension.class);
+        pzCore.setWorkshop(workshop);
+        pzCore.getGameDir().convention(extension.getGameDir());
+        pzCore.getAgentJar().convention(project.getProviders().provider(() -> {
             var value = project.getProviders().gradleProperty("pzAgentJar").getOrNull();
             return value != null && !value.isBlank()
                     ? project.file(value)
                     : new File(System.getProperty("user.home"), "Zomboid/PzCore/pz-agent.jar");
         }));
-        pzGame.getHotReload()
+        pzCore.getHotReload()
                 .convention(project.getProviders()
                         .gradleProperty("pzHotReload")
                         .map(value -> !value.isBlank())
                         .orElse(true));
-        pzGame.getHotReloadDir().convention(project.getProviders().provider(() -> {
+        pzCore.getHotReloadDir().convention(project.getProviders().provider(() -> {
             var value = project.getProviders().gradleProperty("pzHotReload").getOrNull();
             return value != null && !value.isBlank()
                     ? project.file(value)
@@ -51,7 +56,7 @@ public class PzSdkPlugin implements Plugin<Project> {
                             .get()
                             .getAsFile();
         }));
-        pzGame.getWorkshopIds()
+        pzCore.getWorkshopIds()
                 .convention(project.getProviders()
                         .gradleProperty("pzWorkshopIds")
                         .map(value -> value.split(",").length == 0
@@ -61,11 +66,11 @@ public class PzSdkPlugin implements Plugin<Project> {
                                         .filter(s -> !s.isEmpty())
                                         .toList())
                         .orElse(List.of()));
-        pzGame.getWidth()
+        pzCore.getWidth()
                 .convention(project.getProviders().gradleProperty("pzWidth").orElse("1280"));
-        pzGame.getHeight()
+        pzCore.getHeight()
                 .convention(project.getProviders().gradleProperty("pzHeight").orElse("720"));
-        pzGame.getCacheDir()
+        pzCore.getCacheDir()
                 .convention(project.getProviders()
                         .provider(() -> project.getLayout()
                                 .getProjectDirectory()
@@ -82,27 +87,27 @@ public class PzSdkPlugin implements Plugin<Project> {
 
         var prepareRunDir = project.getTasks().register("prepareRunDir", task -> {
             task.setGroup("pzcore");
-            task.setDescription("Creates the isolated dev cache under pzGame.cacheDir (options, mods, default.txt).");
+            task.setDescription("Creates the isolated dev cache under pzCore.cacheDir (options, mods, default.txt).");
             dependOnJarIfPresent(project, task);
             task.notCompatibleWithConfigurationCache("Reads the game install and project files at execution time.");
-            task.doLast(t -> RunSupport.prepare(project, pzGame));
+            task.doLast(t -> RunSupport.prepare(project, pzCore));
         });
 
         project.getTasks().register("runGame", JavaExec.class, task -> {
             task.setGroup("pzcore");
-            task.setDescription("Runs Project Zomboid windowed with the PzCore agent (pzGame DSL).");
+            task.setDescription("Runs Project Zomboid windowed with the PzCore agent (pzCore DSL).");
             task.dependsOn(prepareRunDir);
             dependOnJarIfPresent(project, task);
             // Input (not dependsOn): Gradle infers the producing task when the agent jar is
             // a task output (e.g. :pz-agent:jar) and tolerates a plain installed file.
-            task.getInputs().file(pzGame.getAgentJar());
+            task.getInputs().file(pzCore.getAgentJar());
             task.notCompatibleWithConfigurationCache(
                     "Starts the game as a long-lived external process with a compile-on-save watcher thread.");
             task.doFirst(t -> {
                 var exec = (JavaExec) t;
-                RunSupport.configureExec(exec, project, pzGame);
+                RunSupport.configureExec(exec, project, pzCore);
                 var stubJar = extension.getOutputJar().get().getAsFile().toPath();
-                var watcher = RunSupport.startWatcher(project, pzGame, stubJar);
+                var watcher = RunSupport.startWatcher(project, pzCore, stubJar);
                 if (watcher != null) {
                     exec.getExtensions().getExtraProperties().set("pzWatcher", watcher);
                 }

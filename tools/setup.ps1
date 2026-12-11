@@ -2,7 +2,9 @@ param(
     [string]$GameDir,
     [string]$AgentJar,
     [string]$ModsDir,
-    [switch]$Workshop
+    [switch]$Workshop,
+    [switch]$SkipSteamCmd,
+    [switch]$ForceSteamCmdUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,6 +88,37 @@ try {
     Copy-Item -LiteralPath $Source -Destination $InstalledAgent -Force
     Write-Ok $InstalledAgent
     Write-Ok "game mods: $(Join-Path $env:USERPROFILE 'Zomboid\mods')"
+
+    if (-not $Workshop -and -not $SkipSteamCmd) {
+        Write-Step 'Installing SteamCMD (SDK workshop downloads)'
+        $SteamCmdSourceDir = Join-Path $PSScriptRoot 'steamcmd'
+        $SteamCmdSource = Join-Path $SteamCmdSourceDir 'steamcmd.exe'
+        if (Test-Path -LiteralPath $SteamCmdSource) {
+            $SteamCmdHome = Join-Path $PzCoreHome 'steamcmd'
+            New-Item -ItemType Directory -Force -Path $SteamCmdHome | Out-Null
+            $InstalledSteamCmd = Join-Path $SteamCmdHome 'steamcmd.exe'
+            if (-not (Test-Path -LiteralPath $InstalledSteamCmd)) {
+                Copy-Item -Path (Join-Path $SteamCmdSourceDir '*') -Destination $SteamCmdHome -Recurse -Force
+            }
+            Write-Ok $InstalledSteamCmd
+            $UpdatedMarker = Join-Path $SteamCmdHome '.pzcore-updated'
+            if ($ForceSteamCmdUpdate -or -not (Test-Path -LiteralPath $UpdatedMarker)) {
+                Write-Host '   First run: SteamCMD self-updates now (one-time, may take a few minutes)...'
+                & $InstalledSteamCmd '+quit'
+                if ($LASTEXITCODE -ne 0) {
+                    # The bootstrap run restarts itself after updating and can exit non-zero (7)
+                    # despite a successful update; a second run exits cleanly.
+                    Write-Host '   SteamCMD restarted after update - running once more...'
+                    & $InstalledSteamCmd '+quit'
+                    if ($LASTEXITCODE -ne 0) { throw "SteamCMD first-run update failed (exit $LASTEXITCODE)." }
+                }
+                New-Item -ItemType File -Force -Path $UpdatedMarker | Out-Null
+                Write-Ok 'SteamCMD updated'
+            }
+        } else {
+            Write-Host '   steamcmd bootstrap not found next to setup.ps1 - skipping SteamCMD install (older SDK package?)' -ForegroundColor Yellow
+        }
+    }
 
     Write-Step 'Adding the agent to the game launch'
     $Config = Join-Path $GameDir $ConfigName

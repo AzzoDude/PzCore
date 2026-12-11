@@ -10,8 +10,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -32,21 +35,21 @@ import org.jetbrains.annotations.Nullable;
  * tasks: resolves the game install, prepares the isolated project-local {@code Zomboid/}
  * cache (bundled default options, installed mods, workshop mods enabled, reset sentinel),
  * watches sources and recompiles them with the in-process javac on save, and wires the
- * forked game JVM from the {@code pzGame} DSL plus read-only launcher defaults. Dev runs
+ * forked game JVM from the {@code pzCore} DSL plus read-only launcher defaults. Dev runs
  * never write to the game install or the real {@code ~/Zomboid} folder.
  */
 public final class RunSupport {
     private RunSupport() {}
 
-    /** Resolves the single game install to run, honoring the {@code pzGame.gameDir} override. */
-    public static Path resolveGameDir(PzGameExtension pzGame) {
-        var configured = pzGame.getGameDir().getOrNull();
+    /** Resolves the single game install to run, honoring the {@code pzCore.gameDir} override. */
+    public static Path resolveGameDir(PzCoreExtension pzCore) {
+        var configured = pzCore.getGameDir().getOrNull();
         Path override = null;
         if (configured != null && !configured.isBlank()) {
             try {
                 override = Path.of(configured);
             } catch (InvalidPathException e) {
-                throw new GradleException("Invalid pzGame.gameDir: " + configured, e);
+                throw new GradleException("Invalid pzCore.gameDir: " + configured, e);
             }
         }
         var installs = PzGameLocator.windows(override).findAll();
@@ -62,41 +65,44 @@ public final class RunSupport {
     }
 
     /** Creates/refreshes the isolated dev cache: options, installed mods, default.txt, sentinel. */
-    public static void prepare(Project project, PzGameExtension pzGame) {
-        var gameDir = resolveGameDir(pzGame);
-        var cacheDir = pzGame.getCacheDir().get().toPath();
+    public static void prepare(Project project, PzCoreExtension pzCore) {
+        var gameDir = resolveGameDir(pzCore);
+        var cacheDir = pzCore.getCacheDir().get().toPath();
         try {
             Files.createDirectories(cacheDir);
             var options = new ArrayList<String>();
             options.add("version=8");
             setOption(options, "fullScreen", "false");
             setOption(options, "borderless", "false");
-            setOption(options, "width", pzGame.getWidth().get());
-            setOption(options, "height", pzGame.getHeight().get());
+            setOption(options, "width", pzCore.getWidth().get());
+            setOption(options, "height", pzCore.getHeight().get());
             Files.writeString(cacheDir.resolve("options.ini"), String.join("\n", options) + "\n");
 
             var modsDir = cacheDir.resolve("mods");
             Files.createDirectories(modsDir);
             var enabled = new ArrayList<String>();
-            for (var source : pzGame.getMods().get()) {
-                installMod(project, source.toPath(), modsDir, enabled);
-            }
-            var steamapps = gameDir.getParent().getParent();
-            for (var workshopId : pzGame.getWorkshopIds().get()) {
-                var contentDir = steamapps.resolve("workshop/content/108600/" + workshopId);
-                if (!Files.isDirectory(contentDir)) {
-                    project.getLogger()
-                            .lifecycle(
-                                    "workshop mod {} not found at {} (subscribe in Steam first)",
-                                    workshopId,
-                                    contentDir);
-                    continue;
+            var entries = new ArrayList<ModEntry>();
+            for (var source : pzCore.getMods().get()) {
+                var entry = installMod(project, source.toPath(), modsDir, enabled, "local", null, null);
+                if (entry != null) {
+                    entries.add(entry);
                 }
-                findModInfo(contentDir)
-                        .flatMap(RunSupport::parseId)
-                        .filter(id -> !enabled.contains(id))
-                        .ifPresent(enabled::add);
             }
+            for (var request : mergeWorkshopRequests(pzCore)) {
+                var contentDir = ensureWorkshopContent(project, gameDir, request);
+                var entry = installMod(
+                        project,
+                        contentDir,
+                        modsDir,
+                        enabled,
+                        "workshop " + request.id(),
+                        request.id(),
+                        request.label());
+                if (entry != null) {
+                    entries.add(entry);
+                }
+            }
+            writeModLists(modsDir, entries);
 
             var listText = new StringBuilder("VERSION = 1,\n\nmods\n{\n");
             for (var id : enabled) {
@@ -115,30 +121,30 @@ public final class RunSupport {
         }
     }
 
-    /** Wires the forked {@code JavaExec} from launcher defaults plus the {@code pzGame} DSL. */
-    public static void configureExec(JavaExec task, Project project, PzGameExtension pzGame) {
-        var gameDir = resolveGameDir(pzGame);
+    /** Wires the forked {@code JavaExec} from launcher defaults plus the {@code pzCore} DSL. */
+    public static void configureExec(JavaExec task, Project project, PzCoreExtension pzCore) {
+        var gameDir = resolveGameDir(pzCore);
         GameConfig config;
         try {
             config = GameConfig.read(gameDir.resolve("ProjectZomboid64.json"));
         } catch (IOException e) {
             throw new GradleException("Failed to read ProjectZomboid64.json in " + gameDir, e);
         }
-        var agentJar = pzGame.getAgentJar().get();
+        var agentJar = pzCore.getAgentJar().get();
         if (!agentJar.isFile()) {
             throw new GradleException("The PzCore SDK agent is not installed at " + agentJar
                     + ". Download the PzCore SDK package from GitHub and run its tools\\setup.ps1 first"
-                    + " (or set pzGame.agentJar / -PpzAgentJar), then run this again.");
+                    + " (or set pzCore.agentJar / -PpzAgentJar), then run this again.");
         }
         project.getLogger().lifecycle("agent: {}", agentJar);
 
-        var cacheDir = pzGame.getCacheDir().get().toPath();
+        var cacheDir = pzCore.getCacheDir().get().toPath();
         var modsDir = cacheDir.resolve("mods");
-        var workshopDirs = resolveWorkshopDirs(gameDir, pzGame.getWorkshopIds().get());
+        // Workshop mods are copied into the cache mods dir by prepareRunDir, so they
+        // load from there; the Steam content dirs are deliberately not passed here.
         var modsArgDirs = new ArrayList<Path>();
         modsArgDirs.add(modsDir);
-        pzGame.getMods().get().forEach(mod -> modsArgDirs.add(mod.toPath()));
-        modsArgDirs.addAll(workshopDirs);
+        pzCore.getMods().get().forEach(mod -> modsArgDirs.add(mod.toPath()));
         var modsArg = modsArgDirs.stream()
                 .map(Path::toAbsolutePath)
                 .map(Path::toString)
@@ -156,21 +162,20 @@ public final class RunSupport {
         task.setClasspath(task.getProject()
                 .files(config.classpath().stream().map(gameDir::resolve).toList()));
         task.getMainClass().set(config.mainClass());
-        var jvmArgs = new ArrayList<String>();
-        config.vmArgs().stream().filter(arg -> !arg.startsWith("-javaagent:")).forEach(jvmArgs::add);
-        jvmArgs.addAll(pzGame.getJvmArgs().get());
+        var jvmArgs =
+                new ArrayList<>(mergeVmArgs(config.vmArgs(), pzCore.getJvmArgs().get()));
         jvmArgs.add("-javaagent:" + agentJar.getAbsolutePath());
         jvmArgs.add("-Dpzcore.mods=" + modsArg);
-        if (pzGame.getHotReload().get()) {
-            jvmArgs.add("-Dpzcore.hotReload=" + pzGame.getHotReloadDir().get().getAbsolutePath());
+        if (pzCore.getHotReload().get()) {
+            jvmArgs.add("-Dpzcore.hotReload=" + pzCore.getHotReloadDir().get().getAbsolutePath());
         }
         task.setJvmArgs(jvmArgs);
         task.setArgs(List.of("-cachedir=" + cacheDir.toAbsolutePath()));
     }
 
     /** Starts the compile-on-save watcher thread, or returns {@code null} when unavailable. */
-    public static @Nullable Watcher startWatcher(Project project, PzGameExtension pzGame, Path stubJar) {
-        if (!pzGame.getHotReload().get()) {
+    public static @Nullable Watcher startWatcher(Project project, PzCoreExtension pzCore, Path stubJar) {
+        if (!pzCore.getHotReload().get()) {
             return null;
         }
         var srcDir = project.getLayout()
@@ -178,7 +183,7 @@ public final class RunSupport {
                 .dir("src/main/java")
                 .getAsFile()
                 .toPath();
-        var outDir = pzGame.getHotReloadDir().get().toPath();
+        var outDir = pzCore.getHotReloadDir().get().toPath();
         var javac = findJavac(project);
         var inProcess = ToolProvider.getSystemJavaCompiler() != null;
         if ((!inProcess && javac == null) || !Files.isRegularFile(stubJar) || !Files.isDirectory(srcDir)) {
@@ -405,22 +410,50 @@ public final class RunSupport {
         }
     }
 
-    private static void installMod(Project project, Path source, Path modsDir, List<String> enabled) {
+    /** One installed mod for the readable mod list: display name, game mod id, and where it came from. */
+    record ModEntry(
+            String name,
+            String id,
+            String tag,
+            String source,
+            @Nullable String workshopId) {}
+
+    /** A requested Workshop item: published file id plus an optional readable label from the DSL. */
+    record WorkshopRequest(String id, @Nullable String label) {}
+
+    private static @Nullable ModEntry installMod(
+            Project project,
+            Path source,
+            Path modsDir,
+            List<String> enabled,
+            String tag,
+            @Nullable String workshopId,
+            @Nullable String label) {
         if (!Files.isDirectory(source)) {
             project.getLogger().lifecycle("mod source not found: {}", source);
-            return;
+            return null;
         }
         var info = findModInfo(source);
         if (info.isEmpty()) {
-            return;
+            return null;
         }
         var id = parseId(info.get()).orElse("");
         if (id.isEmpty()) {
-            return;
+            return null;
+        }
+        var displayName =
+                id.equals("PzCore") ? "PzCore SDK" : parseName(info.get()).orElse(id);
+        if (label != null && !label.equals(displayName)) {
+            project.getLogger()
+                    .warn(
+                            "workshop mod {} is labelled '{}' in the DSL but its mod.info name is '{}'",
+                            workshopId,
+                            label,
+                            displayName);
         }
         var parent = info.get().getParent();
         var modRoot = parent.getFileName().toString().equals("common")
-                        || parent.getFileName().toString().matches("\\d+(\\.\\d+)+")
+                        || parent.getFileName().toString().matches("\\d+(\\.\\d+)*")
                 ? parent.getParent()
                 : parent;
         var target = modsDir.resolve(id);
@@ -451,7 +484,8 @@ public final class RunSupport {
         if (!enabled.contains(id)) {
             enabled.add(id);
         }
-        project.getLogger().lifecycle("mod: {}", id);
+        project.getLogger().lifecycle("mod: {} ({}) [{}]", displayName, id, tag);
+        return new ModEntry(displayName, id, tag, source.toAbsolutePath().toString(), workshopId);
     }
 
     private static void copyOwnJar(Project project, Path target) throws IOException {
@@ -500,11 +534,19 @@ public final class RunSupport {
     }
 
     private static java.util.Optional<String> parseId(Path info) {
+        return parseKey(info, "id");
+    }
+
+    static java.util.Optional<String> parseName(Path info) {
+        return parseKey(info, "name");
+    }
+
+    private static java.util.Optional<String> parseKey(Path info, String key) {
         try {
             for (var line : Files.readAllLines(info)) {
                 var trimmed = line.trim();
-                if (trimmed.startsWith("id=")) {
-                    var value = trimmed.substring("id=".length()).trim();
+                if (trimmed.startsWith(key + "=")) {
+                    var value = trimmed.substring(key.length() + 1).trim();
                     if (!value.isEmpty()) {
                         return java.util.Optional.of(value);
                     }
@@ -516,16 +558,329 @@ public final class RunSupport {
         return java.util.Optional.empty();
     }
 
-    private static List<Path> resolveWorkshopDirs(Path gameDir, List<String> workshopIds) {
-        var steamapps = gameDir.getParent().getParent();
-        var dirs = new ArrayList<Path>();
-        for (var id : workshopIds) {
-            var dir = steamapps.resolve("workshop/content/108600/" + id);
-            if (Files.isDirectory(dir)) {
-                dirs.add(dir);
+    /**
+     * Merges the nested {@code workshop {}} block, the named {@code workshopMods} map,
+     * and the plain {@code workshopIds} list, deduped by workshop ID (first label wins).
+     */
+    static List<WorkshopRequest> mergeWorkshopRequests(PzCoreExtension pzCore) {
+        var byId = new LinkedHashMap<String, WorkshopRequest>();
+        java.util.function.BiConsumer<String, String> addNamed = (label, id) -> {
+            if (id != null && !id.isBlank()) {
+                byId.putIfAbsent(id.trim(), new WorkshopRequest(id.trim(), label));
+            }
+        };
+        var workshop = pzCore.getWorkshop();
+        workshop.getMods().get().forEach(addNamed);
+        pzCore.getWorkshopMods().get().forEach(addNamed);
+        for (var id : workshop.getIds().get()) {
+            if (id != null && !id.isBlank()) {
+                byId.putIfAbsent(id.trim(), new WorkshopRequest(id.trim(), null));
             }
         }
+        for (var id : pzCore.getWorkshopIds().get()) {
+            if (id != null && !id.isBlank()) {
+                byId.putIfAbsent(id.trim(), new WorkshopRequest(id.trim(), null));
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    /** Writes the readable mod inventory next to the game's {@code default.txt}: combined plus per-source split lists. */
+    static void writeModLists(Path modsDir, List<ModEntry> entries) throws IOException {
+        var local = entries.stream().filter(e -> e.tag().equals("local")).toList();
+        var workshop =
+                entries.stream().filter(e -> e.tag().startsWith("workshop")).toList();
+        var combined =
+                new StringBuilder("# PzCore dev mods - generated by prepareRunDir, do not edit\n\n== local ==\n");
+        combined.append(formatEntries(local));
+        combined.append("\n== workshop ==\n");
+        combined.append(formatEntries(workshop));
+        Files.writeString(modsDir.resolve("pzcore-modlist.txt"), combined.toString());
+        Files.writeString(
+                modsDir.resolve("pzcore-modlist-local.txt"),
+                "# PzCore local dev mods - generated by prepareRunDir, do not edit\n\n" + formatEntries(local));
+        Files.writeString(
+                modsDir.resolve("pzcore-modlist-workshop.txt"),
+                "# PzCore workshop dev mods - generated by prepareRunDir, do not edit\n\n" + formatEntries(workshop));
+    }
+
+    static String formatEntries(List<ModEntry> entries) {
+        var out = new StringBuilder();
+        for (var entry : entries) {
+            out.append(entry.name())
+                    .append(" (")
+                    .append(entry.id())
+                    .append(") [")
+                    .append(entry.tag())
+                    .append("] ")
+                    .append(entry.source())
+                    .append("\n");
+        }
+        return out.toString();
+    }
+
+    /**
+     * Returns the local Steam workshop content dir for {@code request}, downloading it
+     * first when missing: SteamCMD (no subscription needed, reuses the user's cached
+     * login for an account owning the game), then the Steam client subscribe fallback.
+     */
+    private static Path ensureWorkshopContent(Project project, Path gameDir, WorkshopRequest request) {
+        var candidates = workshopCandidates(project, gameDir, request.id());
+        var found = findWorkshopContent(candidates);
+        if (found != null) {
+            return found;
+        }
+        var display = request.label() != null ? request.label() + " (" + request.id() + ")" : request.id();
+        var timeoutSeconds = workshopTimeoutSeconds(project);
+        project.getLogger()
+                .lifecycle(
+                        "workshop mod {} not downloaded - requesting download (needs SteamCMD logged in with an account"
+                                + " that owns Project Zomboid, or the Steam client; no subscription needed for SteamCMD)",
+                        display);
+        var steamCmd = findSteamCmd(project);
+        if (steamCmd != null) {
+            downloadViaSteamCmd(project, steamCmd, request.id(), timeoutSeconds);
+            found = findWorkshopContent(workshopCandidates(project, gameDir, request.id()));
+            if (found != null) {
+                return found;
+            }
+            project.getLogger()
+                    .lifecycle(
+                            "workshop mod {} not downloaded via SteamCMD - falling back to the Steam client", display);
+        }
+        var steamExe = findSteamExe(gameDir);
+        if (steamExe != null) {
+            try {
+                new ProcessBuilder(steamExe.toString(), "steam://subscribe/" + request.id()).start();
+            } catch (IOException e) {
+                project.getLogger()
+                        .warn("failed to launch Steam client for workshop mod {}: {}", request.id(), e.toString());
+            }
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            while (System.nanoTime() < deadline) {
+                found = findWorkshopContent(workshopCandidates(project, gameDir, request.id()));
+                if (found != null) {
+                    return found;
+                }
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        throw new GradleException("Workshop mod " + display + " not found in Steam content and could not be downloaded."
+                + " Install SteamCMD via the PzCore SDK setup (tools\\setup.ps1 installs it to"
+                + " ~/Zomboid/PzCore/steamcmd), subscribe at"
+                + " https://steamcommunity.com/sharedfiles/filedetails/?id=" + request.id()
+                + " or download it with SteamCMD logged in once (account must own Project Zomboid):"
+                + " steamcmd +login <username> +workshop_download_item 108600 " + request.id() + " +quit");
+    }
+
+    private static long workshopTimeoutSeconds(Project project) {
+        var raw = project.getProviders().gradleProperty("pzWorkshopTimeout").getOrNull();
+        if (raw == null || raw.isBlank()) {
+            return 300;
+        }
+        try {
+            return Math.max(1L, Long.parseLong(raw.trim()));
+        } catch (NumberFormatException _) {
+            return 300;
+        }
+    }
+
+    /** Candidate content dirs: the Steam client's library plus any SteamCMD install's own {@code steamapps}. */
+    private static List<Path> workshopCandidates(Project project, Path gameDir, String workshopId) {
+        var dirs = new ArrayList<Path>();
+        var steamapps = gameDir.getParent().getParent();
+        if (steamapps != null) {
+            dirs.add(steamapps.resolve("workshop/content/108600/" + workshopId));
+        }
+        var steamCmd = findSteamCmd(project);
+        if (steamCmd != null && steamCmd.getParent() != null) {
+            dirs.add(steamCmd.getParent().resolve("steamapps/workshop/content/108600/" + workshopId));
+        }
         return dirs;
+    }
+
+    private static @Nullable Path findWorkshopContent(List<Path> candidates) {
+        for (var dir : candidates) {
+            if (Files.isDirectory(dir) && findModInfo(dir).isPresent()) {
+                return dir;
+            }
+        }
+        return null;
+    }
+
+    private static void downloadViaSteamCmd(Project project, Path steamCmd, String workshopId, long timeoutSeconds) {
+        var args = new ArrayList<String>();
+        args.add(steamCmd.toAbsolutePath().toString());
+        var username = project.getProviders().gradleProperty("pzSteamUsername").getOrNull();
+        if (username == null || username.isBlank()) {
+            username = System.getenv("PZ_STEAM_USERNAME");
+        }
+        if (username != null && !username.isBlank()) {
+            // Username only: SteamCMD reuses its cached login token from the one-time
+            // interactive login; the password is never passed or stored by the plugin.
+            args.add("+login");
+            args.add(username.trim());
+        } else {
+            // No account configured: anonymous workshop downloads work for public items
+            // without creating a subscription (verified against Project Zomboid items).
+            args.add("+login");
+            args.add("anonymous");
+        }
+        args.add("+workshop_download_item");
+        args.add("108600");
+        args.add(workshopId);
+        args.add("+quit");
+        try {
+            var process = new ProcessBuilder(args).inheritIO().start();
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                project.getLogger()
+                        .warn("SteamCMD download of workshop mod {} timed out after {}s", workshopId, timeoutSeconds);
+            }
+        } catch (IOException e) {
+            project.getLogger().warn("SteamCMD download of workshop mod {} failed: {}", workshopId, e.toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Finds SteamCMD: explicit {@code -PpzSteamCmd} / {@code PZ_STEAMCMD} / {@code STEAMCMD}
+     * first, then the SDK setup convention ({@code ~/Zomboid/PzCore/steamcmd}, installed by
+     * the PzCore SDK {@code setup.ps1} from its portable {@code tools/steamcmd} bootstrap),
+     * then other known locations and {@code PATH}. The plugin never downloads SteamCMD itself.
+     */
+    private static @Nullable Path findSteamCmd(Project project) {
+        var explicit = project.getProviders().gradleProperty("pzSteamCmd").getOrNull();
+        if (explicit == null || explicit.isBlank()) {
+            explicit = System.getenv("PZ_STEAMCMD");
+        }
+        if (explicit == null || explicit.isBlank()) {
+            explicit = System.getenv("STEAMCMD");
+        }
+        if (explicit != null && !explicit.isBlank() && Files.isRegularFile(Path.of(explicit.trim()))) {
+            return Path.of(explicit.trim());
+        }
+        var home = Path.of(System.getProperty("user.home"));
+        var candidates = List.of(
+                home.resolve("Zomboid/PzCore/steamcmd/steamcmd.exe"),
+                home.resolve(".pzcore/steamcmd/steamcmd.exe"),
+                Path.of("C:/steamcmd/steamcmd.exe"),
+                Path.of("C:/Program Files (x86)/Steam/steamcmd.exe"),
+                home.resolve("steamcmd/steamcmd.exe"));
+        for (var candidate : candidates) {
+            if (Files.isRegularFile(candidate)) {
+                return candidate;
+            }
+        }
+        try {
+            var out = new ProcessBuilder("where", "steamcmd")
+                    .redirectErrorStream(true)
+                    .start()
+                    .getInputStream()
+                    .readAllBytes();
+            var first = new String(out, java.nio.charset.StandardCharsets.UTF_8)
+                    .lines()
+                    .filter(s -> !s.isBlank())
+                    .findFirst();
+            if (first.isPresent() && Files.isRegularFile(Path.of(first.get().trim()))) {
+                return Path.of(first.get().trim());
+            }
+        } catch (Exception _) {
+            // Fall through to not found.
+        }
+        return null;
+    }
+
+    private static @Nullable Path findSteamExe(Path gameDir) {
+        var steamapps = gameDir.getParent() == null ? null : gameDir.getParent().getParent();
+        if (steamapps != null && steamapps.getParent() != null) {
+            var candidate = steamapps.getParent().resolve("steam.exe");
+            if (Files.isRegularFile(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** Arguments the game needs to run; users may add args via {@code jvmArgs} but cannot remove or override these. */
+    private static final List<String> REQUIRED_VM_ARGS = List.of(
+            "-Djava.awt.headless=true",
+            "--enable-native-access=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-Dzomboid.steam=1",
+            "-Dzomboid.znetlog=1",
+            "-Djava.library.path=win64/;.",
+            "-XX:-CreateCoredumpOnCrash",
+            "-XX:-OmitStackTraceInFastThrow");
+
+    private static final Set<String> REQUIRED_SYSTEM_PROPERTIES =
+            Set.of("java.awt.headless", "zomboid.steam", "zomboid.znetlog", "java.library.path");
+
+    /**
+     * Merges launcher VM args with user {@code jvmArgs}: agent entries are stripped,
+     * user {@code -Xmx}/{@code -Xms} replace the launcher's, required arguments are
+     * guaranteed present and cannot be overridden, everything else is appended.
+     */
+    static List<String> mergeVmArgs(List<String> base, List<String> user) {
+        var userHasXmx = user.stream().anyMatch(arg -> arg.startsWith("-Xmx"));
+        var userHasXms = user.stream().anyMatch(arg -> arg.startsWith("-Xms"));
+        var result = new LinkedHashSet<String>();
+        for (var arg : base) {
+            if (arg.startsWith("-javaagent:")) {
+                continue;
+            }
+            if (userHasXmx && arg.startsWith("-Xmx")) {
+                continue;
+            }
+            if (userHasXms && arg.startsWith("-Xms")) {
+                continue;
+            }
+            result.add(arg);
+        }
+        for (var required : REQUIRED_VM_ARGS) {
+            if (!containsKey(result, required)) {
+                result.add(required);
+            }
+        }
+        for (var arg : user) {
+            if (arg.startsWith("-javaagent:")) {
+                continue;
+            }
+            if (REQUIRED_VM_ARGS.contains(arg)) {
+                continue;
+            }
+            if (arg.contains("CreateCoredumpOnCrash") || arg.contains("OmitStackTraceInFastThrow")) {
+                continue;
+            }
+            var key = systemPropertyKey(arg);
+            if (key != null && REQUIRED_SYSTEM_PROPERTIES.contains(key)) {
+                continue;
+            }
+            result.add(arg);
+        }
+        return new ArrayList<>(result);
+    }
+
+    private static boolean containsKey(Set<String> args, String arg) {
+        var key = systemPropertyKey(arg);
+        if (key != null) {
+            return args.stream().map(RunSupport::systemPropertyKey).anyMatch(key::equals);
+        }
+        return args.contains(arg);
+    }
+
+    private static @Nullable String systemPropertyKey(String arg) {
+        if (!arg.startsWith("-D")) {
+            return null;
+        }
+        var eq = arg.indexOf('=');
+        return eq >= 0 ? arg.substring(2, eq) : arg.substring(2);
     }
 
     private static void setOption(List<String> lines, String key, String value) {

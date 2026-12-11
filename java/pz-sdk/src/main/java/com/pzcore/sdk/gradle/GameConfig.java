@@ -10,7 +10,7 @@ import java.util.List;
  * Launcher configuration for a dev run, read from the game's
  * {@code ProjectZomboid64.json} when present and falling back to the official
  * defaults when it is not. The file is only ever read - dev runs are configured
- * through the {@code pzGame} Gradle DSL instead of editing the game install.
+ * through the {@code pzCore} Gradle DSL instead of editing the game install.
  */
 public final class GameConfig {
     private static final List<String> DEFAULT_VM_ARGS = List.of(
