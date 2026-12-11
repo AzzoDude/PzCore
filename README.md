@@ -96,6 +96,24 @@ Mod jars are loaded unsigned by default. The agent logs `signed` or `unsigned` p
 loads a jar whose signature is invalid. Require signatures with
 `-Dpzcore.mods.requireSigned=true`.
 
+## Packaging a mod
+
+The agent never reads `mod.info`: it walks `Zomboid\mods`, opens every jar and binds hook
+methods by name. `mod.info` only matters to the game's mod manager:
+
+```text
+name=My Mod
+id=MyMod
+require=PzCore
+poster=poster.png
+icon=icon.png
+```
+
+`require=PzCore` is a game-side dependency: the game loads PzCore first and will not enable
+your mod when PzCore is missing. It is recommended for every mod that depends on the PzCore
+runtime, but the agent itself works without it (for example during isolated `runGame` runs,
+where PzCore is installed automatically).
+
 ## Configuration
 
 | Property | Default | Effect |

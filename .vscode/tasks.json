@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Run Pz (Gradle)",
+      "label": "runGame",
       "type": "shell",
       "command": ".\\gradlew.bat",
       "args": ["runGame"],
@@ -13,12 +13,21 @@
         "kind": "build",
         "isDefault": true
       },
+      "problemMatcher": [],
       "presentation": {
         "reveal": "always",
         "panel": "dedicated"
+      }
+    },
+    {
+      "label": "prepareRunDir",
+      "type": "shell",
+      "command": ".\\gradlew.bat",
+      "args": ["prepareRunDir"],
+      "options": {
+        "cwd": "${workspaceFolder}/java"
       },
-      "problemMatcher": [],
-      "detail": "Runs Project Zomboid windowed with the built PzCore agent (java/gradlew.bat runGame)"
+      "problemMatcher": []
     }
   ]
 }
