@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  */
 public final class HotReload {
     public static final String PROPERTY = "pzcore.hotReload";
+    public static final String DISPATCH_METHOD = "call";
 
     private static final int MAX_DISPATCHERS = 4096;
     private static final long DEBOUNCE_MILLIS = 300L;
@@ -61,13 +62,13 @@ public final class HotReload {
         return active;
     }
 
-    /** Owner of the injected call: the dispatcher when registered, the hook class otherwise. */
-    public static ClassDesc ownerFor(MethodHook hook) {
+    /** Dispatcher of the injected call, or {@code null} when the hook runs directly. */
+    public static ClassDesc dispatcherFor(MethodHook hook) {
         if (!active) {
-            return ClassDesc.of(hook.hookClass().replace('/', '.'));
+            return null;
         }
         var dispatcher = DISPATCHERS.get(key(hook));
-        return dispatcher == null ? ClassDesc.of(hook.hookClass().replace('/', '.')) : dispatcher.owner();
+        return dispatcher == null ? null : dispatcher.owner();
     }
 
     /** Creates the dispatcher for a hook once and binds it to the hook method in {@code loader}. */
@@ -179,24 +180,25 @@ public final class HotReload {
     private static byte[] dispatcherBytes(ClassDesc owner, int id, MethodTypeDesc type) {
         return ClassFile.of().build(owner, classBuilder -> {
             classBuilder.withFlags(AccessFlag.PUBLIC, AccessFlag.FINAL, AccessFlag.SUPER);
-            classBuilder.withMethodBody("call", type, AccessFlag.PUBLIC.mask() | AccessFlag.STATIC.mask(), code -> {
-                code.loadConstant(id);
-                code.invokestatic(SELF, "handle", HANDLE);
-                var parameters = type.parameterList();
-                for (var i = 0; i < parameters.size(); i++) {
-                    var kind = TypeKind.fromDescriptor(parameters.get(i).descriptorString())
-                            .asLoadable();
-                    code.loadLocal(kind, code.parameterSlot(i));
-                }
-                code.invokevirtual(METHOD_HANDLE, "invokeExact", type);
-                var returnType = type.returnType();
-                if (returnType.equals(ConstantDescs.CD_void)) {
-                    code.return_();
-                } else {
-                    code.return_(TypeKind.fromDescriptor(returnType.descriptorString())
-                            .asLoadable());
-                }
-            });
+            classBuilder.withMethodBody(
+                    DISPATCH_METHOD, type, AccessFlag.PUBLIC.mask() | AccessFlag.STATIC.mask(), code -> {
+                        code.loadConstant(id);
+                        code.invokestatic(SELF, "handle", HANDLE);
+                        var parameters = type.parameterList();
+                        for (var i = 0; i < parameters.size(); i++) {
+                            var kind = TypeKind.fromDescriptor(parameters.get(i).descriptorString())
+                                    .asLoadable();
+                            code.loadLocal(kind, code.parameterSlot(i));
+                        }
+                        code.invokevirtual(METHOD_HANDLE, "invokeExact", type);
+                        var returnType = type.returnType();
+                        if (returnType.equals(ConstantDescs.CD_void)) {
+                            code.return_();
+                        } else {
+                            code.return_(TypeKind.fromDescriptor(returnType.descriptorString())
+                                    .asLoadable());
+                        }
+                    });
         });
     }
 

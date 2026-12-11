@@ -273,7 +273,6 @@ public final class PzCoreAgent {
     /** Called from injected hook guards when a mod hook throws. Descriptor must not change. */
     public static void hookFailed(Throwable throwable) {
         try {
-            throwable.printStackTrace();
             var count = HOOK_FAILURES.incrementAndGet();
             if (count <= MAX_HOOK_FAILURES) {
                 LOG.log("hook failed: " + throwable.getClass().getName());

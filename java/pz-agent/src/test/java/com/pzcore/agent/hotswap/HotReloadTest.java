@@ -2,10 +2,10 @@ package com.pzcore.agent.hotswap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.pzcore.agent.hooks.MethodHook;
-import java.lang.constant.ClassDesc;
 import java.lang.invoke.MethodHandles;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -54,9 +54,9 @@ class HotReloadTest {
     }
 
     @Test
-    void ownerForUnregisteredHookIsTheHookClass() {
+    void unregisteredHookHasNoDispatcher() {
         HotReload.enable(message -> {});
 
-        assertEquals(ClassDesc.of(SampleHooks.class.getName()), HotReload.ownerFor(hook("notRegistered")));
+        assertNull(HotReload.dispatcherFor(hook("notRegistered")));
     }
 }

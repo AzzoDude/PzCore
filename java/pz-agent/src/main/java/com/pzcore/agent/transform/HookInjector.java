@@ -132,10 +132,20 @@ public final class HookInjector {
     }
 
     /** A hook with its signature parsed and classified once per class transform. */
-    private record PreparedHook(MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc, ClassDesc owner) {
+    private record PreparedHook(
+            MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc, ClassDesc owner, String callName) {
         static PreparedHook of(MethodHook hook) {
             var signature = hook.hookSignature();
-            return new PreparedHook(hook, hook.kind(signature), signature.type(), HotReload.ownerFor(hook));
+            var dispatcher = HotReload.dispatcherFor(hook);
+            var owner = dispatcher != null
+                    ? dispatcher
+                    : ClassDesc.of(hook.hookClass().replace('/', '.'));
+            return new PreparedHook(
+                    hook,
+                    hook.kind(signature),
+                    signature.type(),
+                    owner,
+                    dispatcher != null ? HotReload.DISPATCH_METHOD : hook.hookMethod());
         }
     }
 
@@ -155,6 +165,10 @@ public final class HookInjector {
 
         ClassDesc owner() {
             return prepared.owner();
+        }
+
+        String callName() {
+            return prepared.callName();
         }
     }
 
@@ -361,7 +375,7 @@ public final class HookInjector {
         }
 
         private void invoke(CodeBuilder builder, HookCall call) {
-            builder.invokestatic(call.owner(), call.hook().hookMethod(), call.typeDesc());
+            builder.invokestatic(call.owner(), call.callName(), call.typeDesc());
         }
 
         private void emitDefaultReturn(CodeBuilder builder) {

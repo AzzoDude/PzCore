@@ -262,14 +262,7 @@ class HookInjectorTest {
                 true,
                 MethodHook.Phase.ENTER);
         HotReload.register(hook, getClass().getClassLoader());
-        var bytes = inject(hook);
-        java.nio.file.Files.write(java.nio.file.Path.of("build", "hot-target.class"), bytes);
-        var type = load(bytes);
-
-        var owner = HotReload.ownerFor(hook);
-        var dispatcher = Class.forName(owner.packageName() + "." + owner.displayName());
-        dispatcher.getMethod("call", int.class).invoke(null, 4);
-        assertEquals(4, SampleHooks.last);
+        var type = load(inject(hook));
 
         type.getMethod("statik", int.class).invoke(null, 5);
         assertEquals(5, SampleHooks.last);
