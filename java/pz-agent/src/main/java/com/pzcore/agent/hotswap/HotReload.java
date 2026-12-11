@@ -3,6 +3,7 @@ package com.pzcore.agent.hotswap;
 import com.pzcore.agent.AgentLogger;
 import com.pzcore.agent.hooks.HookRegistry;
 import com.pzcore.agent.hooks.MethodHook;
+import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.TypeKind;
 import java.lang.constant.ClassDesc;
@@ -15,8 +16,10 @@ import java.lang.reflect.AccessFlag;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchService;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -91,10 +94,13 @@ public final class HotReload {
             try {
                 var bytes = dispatcherBytes(owner, id, hook.hookSignature().type());
                 MethodHandles.lookup().defineClass(bytes);
-                HANDLES.set(id, resolve(hook, loader));
+                // Publish before resolving: resolving loads the hook class, which can
+                // trigger transformation of the target class on this same thread.
                 DISPATCHERS.put(key(hook), new Dispatcher(id, owner));
+                HANDLES.set(id, resolve(hook, loader));
                 return owner;
             } catch (Throwable t) {
+                DISPATCHERS.remove(key(hook));
                 logger.log("hot reload: no dispatcher for " + hook.hookMethod() + ": " + t);
                 return null;
             }
@@ -123,7 +129,7 @@ public final class HotReload {
 
     private static void loop(Path classesDir, URL[] urls, HookRegistry registry) {
         try (var service = FileSystems.getDefault().newWatchService()) {
-            classesDir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY);
+            registerAll(classesDir, service);
             while (true) {
                 service.take();
                 Thread.sleep(DEBOUNCE_MILLIS);
@@ -131,13 +137,38 @@ public final class HotReload {
                     key.pollEvents();
                     key.reset();
                 }
-                reload(urls, registry);
+                // Re-scan so packages created after startup (new subdirectories) are watched too.
+                // A failed reload is logged and skipped: the watcher keeps running and the
+                // previously loaded hook stays in place.
+                try {
+                    registerAll(classesDir, service);
+                    reload(urls, registry);
+                } catch (Throwable t) {
+                    logger.log("hot reload failed: " + t.getClass().getName() + messageSuffix(t));
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Throwable t) {
             logger.log("hot reload stopped: " + t.getClass().getName());
         }
+    }
+
+    /** Registers {@code root} and every subdirectory under it; returns how many directories are watched. */
+    static int registerAll(Path root, WatchService service) throws IOException {
+        var count = 0;
+        try (var stream = Files.walk(root)) {
+            for (var dir : stream.filter(Files::isDirectory).toList()) {
+                dir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String messageSuffix(Throwable t) {
+        var msg = t.getMessage();
+        return msg == null ? "" : ": " + msg;
     }
 
     private static void reload(URL[] urls, HookRegistry registry) {
@@ -153,8 +184,10 @@ public final class HotReload {
                 try {
                     HANDLES.set(dispatcher.id(), resolve(hook, loader));
                     reloaded++;
-                } catch (Throwable _) {
+                } catch (Throwable t) {
                     kept++;
+                    logger.log("hot reload: " + hook.hookClass().replace('/', '.') + "#" + hook.hookMethod()
+                            + " failed: " + t.getClass().getName() + messageSuffix(t) + " (keeping old code)");
                 }
             }
         }

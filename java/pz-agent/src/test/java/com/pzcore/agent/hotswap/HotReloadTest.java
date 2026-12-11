@@ -7,8 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.pzcore.agent.hooks.MethodHook;
 import java.lang.invoke.MethodHandles;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class HotReloadTest {
     private static MethodHook hook(String method) {
@@ -51,6 +55,17 @@ class HotReloadTest {
         assertSame(
                 HotReload.register(hook, getClass().getClassLoader()),
                 HotReload.register(hook, getClass().getClassLoader()));
+    }
+
+    @Test
+    void registerAllCoversSubdirectories(@TempDir Path root) throws Exception {
+        Files.createDirectories(root.resolve("com/example/pz"));
+        Files.createDirectories(root.resolve("com/example/other"));
+
+        try (var service = FileSystems.getDefault().newWatchService()) {
+            // root, com, com/example, com/example/pz, com/example/other
+            assertEquals(5, HotReload.registerAll(root, service));
+        }
     }
 
     @Test

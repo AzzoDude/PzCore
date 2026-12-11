@@ -96,12 +96,6 @@ public final class PzCoreAgent {
             return;
         }
         var mods = ModLoader.load(modsDirs(), () -> GameApiIndex.load(LOG), LOG);
-        var hotReloadDir = hotReloadDir();
-        if (hotReloadDir == null) {
-            appendModJars(inst, mods.jars());
-        } else {
-            startHotReload(mods, hotReloadDir);
-        }
         var injector = new HookInjector(LOG);
         var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
             try {
@@ -110,7 +104,16 @@ public final class PzCoreAgent {
                 // Best-effort removal: the transformer is disabled either way.
             }
         });
+        // Register the transformer before resolving any hook class: resolving a hook
+        // loads its referenced game classes, and classes loaded before the transformer
+        // exists can never be injected (the transformer cannot retransform).
         inst.addTransformer(transformer, false);
+        var hotReloadDir = hotReloadDir();
+        if (hotReloadDir == null) {
+            appendModJars(inst, mods.jars());
+        } else {
+            startHotReload(mods, hotReloadDir);
+        }
         if (TransformStats.isEnabled()) {
             Runtime.getRuntime()
                     .addShutdownHook(new Thread(() -> LOG.log("stats: " + transformer.stats()), "pzcore-stats"));
