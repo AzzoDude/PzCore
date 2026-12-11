@@ -12,6 +12,10 @@ jobs:
     name: Java
     runs-on: ubuntu-latest
     steps:
+      # This repository uses SHA-256 object IDs. Git defaults to SHA-1, which
+      # makes checkout fail with "mismatched algorithms: client sha1; server sha256".
+      - name: Configure git for the SHA-256 repository
+        run: git config --global init.defaultObjectFormat sha256
       - name: Checkout
         uses: actions/checkout@v5
         with:

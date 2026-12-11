@@ -1,9 +1,10 @@
 //! LPAC sandbox launcher.
 //!
 //! The game is started inside a Least-Privilege AppContainer: a Job Object with
-//! a single active process and kill-on-close, and a process token whose
-//! capabilities are only `ALL APPLICATION PACKAGES`. Network access is absent
-//! because no `internetClient` capability is granted.
+//! a single active process and kill-on-close, and a process token built from an
+//! AppContainer profile with no capabilities and the All Application Packages
+//! opt-out (the documented LPAC switch). Network access is absent because no
+//! `internetClient` capability is granted.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -36,18 +37,15 @@ mod platform {
     use super::SandboxCommand;
     use std::ffi::{OsStr, OsString};
     use std::io;
-    use std::os::windows::ffi::OsStrExt;
     use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
     };
-    use windows::Win32::Security::{
-        CreateWellKnownSid, FreeSid, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-        WinBuiltinAnyPackageSid,
-    };
+    use windows::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
@@ -58,16 +56,17 @@ mod platform {
         InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
         UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
         EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
         PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTUPINFOEXW,
     };
 
-    const SE_GROUP_ENABLED: u32 = 0x4;
-    const MAX_SID_BYTES: usize = 128;
+    const PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 0x1;
+    const ATTRIBUTE_COUNT: u32 = 2;
 
     pub fn launch_in_lpac(name: &str, command: &SandboxCommand) -> io::Result<u32> {
         let name = wide_str(name);
         unsafe {
-            let sid = container_sid(&name).map_err(|error| step("win32", error))?;
+            let sid = container_sid(&name).map_err(|error| step("app container profile", error))?;
             let result = launch_with_sid(sid, command);
             FreeSid(sid);
             result
@@ -83,33 +82,21 @@ mod platform {
     }
 
     unsafe fn launch_with_sid(sid: PSID, command: &SandboxCommand) -> io::Result<u32> {
-        let mut any_package = [0u8; MAX_SID_BYTES];
-        let mut any_package_size = any_package.len() as u32;
-        CreateWellKnownSid(
-            WinBuiltinAnyPackageSid,
-            None,
-            Some(PSID(any_package.as_mut_ptr().cast())),
-            &mut any_package_size,
-        )
-        .map_err(|error| step("win32", error))?;
-        let mut capability = SID_AND_ATTRIBUTES {
-            Sid: PSID(any_package.as_mut_ptr().cast()),
-            Attributes: SE_GROUP_ENABLED,
-        };
         let capabilities = SECURITY_CAPABILITIES {
             AppContainerSid: sid,
-            Capabilities: &mut capability,
-            CapabilityCount: 1,
+            Capabilities: std::ptr::null_mut(),
+            CapabilityCount: 0,
             Reserved: 0,
         };
+        let policy = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
 
         let mut attribute_size = 0usize;
-        let _ = InitializeProcThreadAttributeList(None, 1, None, &mut attribute_size);
+        let _ = InitializeProcThreadAttributeList(None, ATTRIBUTE_COUNT, None, &mut attribute_size);
         let mut attribute_buffer = vec![0u8; attribute_size];
         let attribute_list = LPPROC_THREAD_ATTRIBUTE_LIST(attribute_buffer.as_mut_ptr().cast());
-        InitializeProcThreadAttributeList(Some(attribute_list), 1, None, &mut attribute_size)
-            .map_err(|error| step("win32", error))?;
-        let attributes = AttributeList(attribute_list);
+        InitializeProcThreadAttributeList(Some(attribute_list), ATTRIBUTE_COUNT, None, &mut attribute_size)
+            .map_err(|error| step("InitializeProcThreadAttributeList", error))?;
+        let _attributes = AttributeList(attribute_list);
         UpdateProcThreadAttribute(
             attribute_list,
             0,
@@ -119,7 +106,17 @@ mod platform {
             None,
             None,
         )
-        .map_err(|error| step("win32", error))?;
+        .map_err(|error| step("UpdateProcThreadAttribute(capabilities)", error))?;
+        UpdateProcThreadAttribute(
+            attribute_list,
+            0,
+            PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY as usize,
+            Some((&policy as *const u32).cast()),
+            size_of::<u32>(),
+            None,
+            None,
+        )
+        .map_err(|error| step("UpdateProcThreadAttribute(packages policy)", error))?;
 
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -141,7 +138,7 @@ mod platform {
             &startup.StartupInfo,
             &mut process,
         )
-        .map_err(|error| step("win32", error))?;
+        .map_err(|error| step("CreateProcessW", error))?;
 
         let job = match CreateJobObjectW(None, PCWSTR::null()) {
             Ok(job) => job,
@@ -149,7 +146,7 @@ mod platform {
                 let _ = TerminateProcess(process.hProcess, 1);
                 let _ = CloseHandle(process.hThread);
                 let _ = CloseHandle(process.hProcess);
-                return Err(to_io(error));
+                return Err(step("CreateJobObjectW", error));
             }
         };
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -169,7 +166,7 @@ mod platform {
             let _ = CloseHandle(process.hThread);
             let _ = CloseHandle(process.hProcess);
             let _ = CloseHandle(job);
-            return Err(to_io(error));
+            return Err(step("job object", error));
         }
         if ResumeThread(process.hThread) == u32::MAX {
             let error = io::Error::last_os_error();
@@ -184,7 +181,7 @@ mod platform {
         let mut exit_code = 0u32;
         let result = GetExitCodeProcess(process.hProcess, &mut exit_code)
             .map(|_| exit_code)
-            .map_err(to_io);
+            .map_err(|error| step("GetExitCodeProcess", error));
         let _ = CloseHandle(process.hThread);
         let _ = CloseHandle(process.hProcess);
         let _ = CloseHandle(job);
@@ -289,9 +286,7 @@ mod tests {
         let name = format!("pzcore-test-write-{}", std::process::id());
         let marker = std::env::temp_dir().join(format!("pzcore-lpac-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&marker);
-        let command = cmd()
-            .arg("/c")
-            .arg(format!("echo x > {}", marker.display()));
+        let command = cmd().arg("/c").arg(format!("echo x > {}", marker.display()));
 
         launch_in_lpac(&name, &command).unwrap();
 
