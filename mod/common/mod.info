@@ -1,0 +1,8 @@
+name=PzCore
+id=PzCore
+author=ChaoswareHQ
+description=PzCore - fail-open Java agent and security manager for Project Zomboid mods.
+poster=poster.png
+icon=icon.png
+modversion=0.1.0
+url=https://github.com/ChaoswareHQ/PzCore

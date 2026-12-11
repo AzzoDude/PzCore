@@ -113,17 +113,21 @@ tasks.register("prepareRunDir") {
         dir.resolve("options.ini").writeText(options.joinToString("\n"))
 
         // Install the repository's mod into the throwaway cache and enable it.
-        val modId =
+        val modInfo =
             modSource
-                .resolve("mod.info")
-                .takeIf { it.isFile }
+                .walkTopDown()
+                .firstOrNull { it.isFile && it.name == "mod.info" }
+        val modId =
+            modInfo
                 ?.readLines()
                 ?.firstOrNull { it.trim().startsWith("id=") }
                 ?.substringAfter('=')
                 ?.trim()
         if (modSource.isDirectory && !modId.isNullOrBlank()) {
             val modsDir = dir.resolve("mods")
-            modSource.copyRecursively(modsDir.resolve(modId), overwrite = true)
+            val target = modsDir.resolve(modId)
+            target.deleteRecursively()
+            modSource.copyRecursively(target, overwrite = true)
             modsDir.resolve("default.txt").writeText(
                 "VERSION = 1,\n\nmods\n{\n    mod = $modId,\n}\n\nmaps\n{\n}\n",
             )
