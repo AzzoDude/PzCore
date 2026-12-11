@@ -132,6 +132,18 @@ tasks.register("prepareRunDir") {
             modsDir.resolve("default.txt").writeText(
                 "VERSION = 1,\n\nmods\n{\n    mod = $modId,\n}\n\nmaps\n{\n}\n",
             )
+            // Seed the release sentinel so the mod above survives first launch (the
+            // game wipes default.txt when it is missing).
+            val userModsDir = File(System.getProperty("user.home"), "Zomboid/mods")
+            val sentinels =
+                userModsDir.listFiles { f -> f.isFile && f.name.startsWith("reset-mods-") && f.name.endsWith(".txt") }
+            if (!sentinels.isNullOrEmpty()) {
+                sentinels.forEach { it.copyTo(modsDir.resolve(it.name), overwrite = true) }
+            } else {
+                modsDir
+                    .resolve("reset-mods-42_00.txt")
+                    .writeText("If this file does not exist, default.txt will be reset to empty (no mods active).")
+            }
         }
     }
 }

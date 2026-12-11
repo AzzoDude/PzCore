@@ -20,11 +20,14 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -45,7 +48,8 @@ public final class HotReload {
     public static final String DISPATCH_METHOD = "call";
 
     private static final int MAX_DISPATCHERS = 4096;
-    private static final long DEBOUNCE_MILLIS = 300L;
+    private static final long DEBOUNCE_MILLIS = 40L;
+    private static final int MAX_PENDING_ATTEMPTS = 5;
     private static final ClassDesc SELF = ClassDesc.of("com.pzcore.agent.hotswap.HotReload");
     private static final ClassDesc METHOD_HANDLE = ClassDesc.of("java.lang.invoke.MethodHandle");
     private static final MethodTypeDesc HANDLE = MethodTypeDesc.of(METHOD_HANDLE, ConstantDescs.CD_int);
@@ -152,21 +156,44 @@ public final class HotReload {
     private static void loop(Path classesDir, URL[] urls, HookRegistry registry) {
         try (var service = FileSystems.getDefault().newWatchService()) {
             registerAll(classesDir, service);
+            var allHooks =
+                    registry.all().values().stream().flatMap(List::stream).toList();
+            var pending = List.<MethodHook>of();
+            var pendingAttempts = 0;
             while (true) {
-                service.take();
-                Thread.sleep(DEBOUNCE_MILLIS);
-                for (var key = service.poll(); key != null; key = service.poll()) {
-                    key.pollEvents();
-                    key.reset();
+                WatchKey key;
+                if (pending.isEmpty()) {
+                    key = service.take();
+                } else {
+                    key = service.poll(200, TimeUnit.MILLISECONDS);
+                    if (key == null) {
+                        // No new file event: retry hooks whose last reload failed
+                        // (e.g. they raced the class-file write) a few times.
+                        pending = reload(urls, pending);
+                        if (++pendingAttempts >= MAX_PENDING_ATTEMPTS) {
+                            pending = List.of();
+                            pendingAttempts = 0;
+                        }
+                        continue;
+                    }
                 }
+                // Quiet window: keep draining while events keep arriving.
+                var current = key;
+                while (current != null) {
+                    current.pollEvents();
+                    current.reset();
+                    current = service.poll(DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS);
+                }
+                pendingAttempts = 0;
                 // Re-scan so packages created after startup (new subdirectories) are watched too.
                 // A failed reload is logged and skipped: the watcher keeps running and the
                 // previously loaded hook stays in place.
                 try {
                     registerAll(classesDir, service);
-                    reload(urls, registry);
+                    pending = reload(urls, allHooks);
                 } catch (Throwable t) {
                     logger.log("hot reload failed: " + t.getClass().getName() + messageSuffix(t));
+                    pending = List.of();
                 }
             }
         } catch (InterruptedException e) {
@@ -193,32 +220,44 @@ public final class HotReload {
         return msg == null ? "" : ": " + msg;
     }
 
-    private static void reload(URL[] urls, HookRegistry registry) {
+    private static List<MethodHook> reload(URL[] urls, Collection<MethodHook> hooks) {
         var loader = new URLClassLoader(urls, HotReload.class.getClassLoader());
         var reloaded = 0;
-        var kept = 0;
-        for (var hooks : registry.all().values()) {
-            for (var hook : hooks) {
-                var dispatcher = DISPATCHERS.get(key(hook));
-                if (dispatcher == null) {
-                    continue;
-                }
+        var failed = new ArrayList<MethodHook>();
+        for (var hook : hooks) {
+            var dispatcher = DISPATCHERS.get(key(hook));
+            if (dispatcher == null) {
+                continue;
+            }
+            try {
+                HANDLES.set(dispatcher.id(), resolve(hook, loader));
+                reloaded++;
+            } catch (Throwable t) {
+                // The class file may still be flushing from the compile that
+                // triggered this reload; retry once with a fresh loader.
                 try {
-                    HANDLES.set(dispatcher.id(), resolve(hook, loader));
+                    Thread.sleep(250);
+                    var freshLoader = new URLClassLoader(urls, HotReload.class.getClassLoader());
+                    HANDLES.set(dispatcher.id(), resolve(hook, freshLoader));
                     reloaded++;
-                } catch (Throwable t) {
-                    kept++;
+                } catch (Throwable retryError) {
+                    if (retryError instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                    failed.add(hook);
                     logger.log("hot reload: " + hook.hookClass().replace('/', '.') + "#" + hook.hookMethod()
-                            + " failed: " + t.getClass().getName() + messageSuffix(t) + " (keeping old code)");
+                            + " failed: " + retryError.getClass().getName() + messageSuffix(retryError)
+                            + " (keeping old code)");
                 }
             }
         }
-        if (kept > 0) {
-            logger.log("hot reload: " + reloaded + " hooks reloaded, " + kept
+        if (!failed.isEmpty()) {
+            logger.log("hot reload: " + reloaded + " hooks reloaded, " + failed.size()
                     + " kept old code (restart for signature changes)");
         } else {
             logger.log("hot reload: " + reloaded + " hooks reloaded");
         }
+        return failed;
     }
 
     private static MethodHandle resolve(MethodHook hook, ClassLoader loader) throws ReflectiveOperationException {

@@ -27,9 +27,10 @@ gradle-app.setting
 
 # ---------------------------------------------------------------------------
 # JetBrains IDEs (IntelliJ IDEA, CLion, Rider, Fleet, ...)
-# Remove ".idea/" if you want to share project settings with the team.
+# Only gradle.xml (build delegation) is shared; the rest stays local.
 # ---------------------------------------------------------------------------
-.idea/
+.idea/*
+!.idea/gradle.xml
 .fleet/
 out/
 *.iml
