@@ -18,9 +18,12 @@ import org.gradle.api.provider.SetProperty;
  * }
  * }</pre>
  *
- * <p>Entries are merged with the flat {@code pzCore.workshopMods} and
- * {@code pzCore.workshopIds} settings (deduped by workshop ID). A disabled ID is
- * removed from the final list even when a flat setting also contains it.
+ * <p>This is the legacy Workshop block. The ordered {@code pzCore.mods { workshop(...) }}
+ * block is preferred because its entries keep their position relative to local and project
+ * mods. This block's entries are appended after the {@code mods {}} list and merged with the
+ * flat {@code pzCore.workshopMods} and {@code pzCore.workshopIds} settings (deduped by
+ * Workshop ID). A disabled ID is removed from the final list even when a flat setting also
+ * contains it.
  */
 public abstract class PzWorkshopExtension {
     /** Named Workshop items to install: readable label to published file ID. */

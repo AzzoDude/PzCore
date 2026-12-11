@@ -1,6 +1,7 @@
 package com.pzcore.sdk.gradle;
 
 import java.io.File;
+import org.gradle.api.Action;
 import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
@@ -46,8 +47,43 @@ public abstract class PzCoreExtension implements ExtensionAware {
      */
     public abstract Property<File> getHotReloadDir();
 
-    /** Local mod directories installed into the dev cache on every prepare (see {@code -PpzWorkshopIds} for Workshop mods). */
+    /**
+     * Legacy flat local-mod list. Prefer the ordered {@link #mods(Action)} block, which also
+     * covers project mods, this project's own mod, and Workshop items. Entries from this list
+     * are appended after the {@code mods {}} block.
+     */
     public abstract ListProperty<File> getMods();
+
+    /**
+     * Ordered mod list; declaration order is load order (the order written to
+     * {@code default.txt}). Supports {@code local(...)}, {@code self(...)},
+     * {@code modProject(...)}/{@code project(...)} and {@code workshop(...)}:
+     *
+     * <pre>{@code
+     * pzCore {
+     *     mods {
+     *         local(file("../mods/library"))
+     *         modProject(project(":mods:alpha"))
+     *         self()
+     *         workshop("Some Workshop Mod", "1234567890")
+     *         workshop("2345678901", false) // skipped
+     *     }
+     * }
+     * }</pre>
+     */
+    public void mods(Action<? super PzModsExtension> action) {
+        action.execute(modsSpec);
+    }
+
+    private PzModsExtension modsSpec;
+
+    PzModsExtension modsSpec() {
+        return modsSpec;
+    }
+
+    void setModsSpec(PzModsExtension modsSpec) {
+        this.modsSpec = modsSpec;
+    }
 
     /** Steam Workshop item IDs installed for dev runs (see {@code -PpzWorkshopIds=111,222}). Plain IDs; prefer the named {@link #getWorkshopMods()} entries for readability. */
     public abstract ListProperty<String> getWorkshopIds();

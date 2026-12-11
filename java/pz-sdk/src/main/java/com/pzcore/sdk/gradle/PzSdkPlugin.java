@@ -35,6 +35,8 @@ public class PzSdkPlugin implements Plugin<Project> {
         project.getExtensions().add("pzGame", pzCore);
         var workshop = pzCore.getExtensions().create("workshop", PzWorkshopExtension.class);
         pzCore.setWorkshop(workshop);
+        var modsSpec = new PzModsExtension(project);
+        pzCore.setModsSpec(modsSpec);
         pzCore.getGameDir().convention(extension.getGameDir());
         pzCore.getAgentJar()
                 .convention(project.getProviders()
@@ -89,7 +91,7 @@ public class PzSdkPlugin implements Plugin<Project> {
             task.doLast(t -> RunSupport.prepare(project, pzCore));
         });
 
-        project.getTasks().register("runGame", JavaExec.class, task -> {
+        var runGame = project.getTasks().register("runGame", JavaExec.class, task -> {
             task.setGroup("pzcore");
             task.setDescription("Runs Project Zomboid windowed with the PzCore agent (pzCore DSL).");
             task.dependsOn(prepareRunDir);
@@ -119,6 +121,14 @@ public class PzSdkPlugin implements Plugin<Project> {
                 }
             });
         });
+
+        // A modProject/sibling jar must be built before prepareRunDir installs it. Wait for
+        // the java plugin so the dependency also works when the sibling is configured later.
+        modsSpec.setJarDependency(modProject -> modProject.getPlugins().withId("java", plugin -> {
+            var jar = modProject.getTasks().named("jar");
+            prepareRunDir.configure(task -> task.dependsOn(jar));
+            runGame.configure(task -> task.dependsOn(jar));
+        }));
 
         project.getPlugins().withId("java", plugin -> {
             var stubs =

@@ -80,24 +80,19 @@ public final class RunSupport {
 
             var modsDir = cacheDir.resolve("mods");
             Files.createDirectories(modsDir);
-            var enabled = new ArrayList<String>();
+            var enabled = new LinkedHashSet<String>();
             var entries = new ArrayList<ModEntry>();
-            for (var source : pzCore.getMods().get()) {
-                var entry = installMod(project, source.toPath(), modsDir, enabled, "local", null, null);
-                if (entry != null) {
-                    entries.add(entry);
+            for (var spec : modPlan(project, pzCore)) {
+                ModEntry entry;
+                if (spec.kind() == PzModsExtension.Kind.WORKSHOP) {
+                    var request = new WorkshopRequest(spec.workshopId(), spec.workshopLabel());
+                    var contentDir = ensureWorkshopContent(project, gameDir, request);
+                    entry = installMod(
+                            project, contentDir, modsDir, enabled, spec.tag(), request.id(), request.label(), null);
+                } else {
+                    entry = installMod(
+                            project, spec.modDir(), modsDir, enabled, spec.tag(), null, null, spec.jarProject());
                 }
-            }
-            for (var request : mergeWorkshopRequests(pzCore)) {
-                var contentDir = ensureWorkshopContent(project, gameDir, request);
-                var entry = installMod(
-                        project,
-                        contentDir,
-                        modsDir,
-                        enabled,
-                        "workshop " + request.id(),
-                        request.id(),
-                        request.label());
                 if (entry != null) {
                     entries.add(entry);
                 }
@@ -110,6 +105,12 @@ public final class RunSupport {
             }
             listText.append("}\n\nmaps\n{\n}\n");
             Files.writeString(modsDir.resolve("default.txt"), listText.toString());
+            project.getLogger()
+                    .lifecycle(
+                            "mod load order: {}",
+                            entries.stream()
+                                    .map(entry -> entry.id() + " [" + entry.tag() + "]")
+                                    .collect(Collectors.joining(" -> ")));
             // Seed the release sentinel so the mods above survive first launch (the game
             // wipes default.txt when it is missing).
             Files.writeString(
@@ -425,10 +426,11 @@ public final class RunSupport {
             Project project,
             Path source,
             Path modsDir,
-            List<String> enabled,
+            Set<String> enabled,
             String tag,
             @Nullable String workshopId,
-            @Nullable String label) {
+            @Nullable String label,
+            @Nullable Project jarProject) {
         if (!Files.isDirectory(source)) {
             project.getLogger().lifecycle("mod source not found: {}", source);
             return null;
@@ -439,6 +441,11 @@ public final class RunSupport {
         }
         var id = parseId(info.get()).orElse("");
         if (id.isEmpty()) {
+            return null;
+        }
+        if (!enabled.add(id)) {
+            project.getLogger()
+                    .warn("duplicate mod id '{}' from {} skipped; the first entry keeps its position", id, source);
             return null;
         }
         var displayName =
@@ -468,27 +475,18 @@ public final class RunSupport {
             if (id.equals("PzCore")) {
                 rewriteModName(target);
             }
-            if (source.toAbsolutePath()
-                    .normalize()
-                    .equals(project.getLayout()
-                            .getProjectDirectory()
-                            .dir("mod")
-                            .getAsFile()
-                            .toPath()
-                            .normalize())) {
-                copyOwnJar(project, target);
+            if (jarProject != null) {
+                copyProjectJar(jarProject, target);
             }
         } catch (IOException e) {
             throw new GradleException("Failed to install mod from " + source, e);
-        }
-        if (!enabled.contains(id)) {
-            enabled.add(id);
         }
         project.getLogger().lifecycle("mod: {} ({}) [{}]", displayName, id, tag);
         return new ModEntry(displayName, id, tag, source.toAbsolutePath().toString(), workshopId);
     }
 
-    private static void copyOwnJar(Project project, Path target) throws IOException {
+    /** Copies the built jar of {@code project} into an installed mod's {@code media/java}. */
+    private static void copyProjectJar(Project project, Path target) throws IOException {
         File jarFile;
         try {
             jarFile = project.getTasks()
@@ -559,6 +557,63 @@ public final class RunSupport {
     }
 
     /**
+     * Builds the final install plan in load order: the ordered {@code mods {}} block first
+     * (disabled entries removed, Workshop IDs deduped), then legacy flat local mods, then the
+     * legacy Workshop settings. A disabled Workshop ID also suppresses the same ID from the
+     * legacy settings.
+     */
+    static List<PzModsExtension.Entry> modPlan(Project project, PzCoreExtension pzCore) {
+        var plan = new ArrayList<PzModsExtension.Entry>();
+        var seenWorkshop = new LinkedHashSet<String>();
+        var disabledWorkshop = new LinkedHashSet<String>();
+
+        var spec = pzCore.modsSpec();
+        if (spec != null) {
+            for (var entry : spec.entries()) {
+                if (entry.kind() == PzModsExtension.Kind.WORKSHOP) {
+                    if (!entry.enabled()) {
+                        disabledWorkshop.add(entry.workshopId());
+                    } else if (seenWorkshop.add(entry.workshopId())) {
+                        plan.add(entry);
+                    }
+                    continue;
+                }
+                if (entry.enabled()) {
+                    plan.add(entry);
+                }
+            }
+        }
+
+        var ownMod = project.getLayout()
+                .getProjectDirectory()
+                .dir("mod")
+                .getAsFile()
+                .toPath()
+                .normalize();
+        for (var source : pzCore.getMods().get()) {
+            var path = source.toPath();
+            var jarProject = path.toAbsolutePath().normalize().equals(ownMod) ? project : null;
+            plan.add(
+                    new PzModsExtension.Entry(PzModsExtension.Kind.LOCAL, path, jarProject, null, null, "local", true));
+        }
+
+        for (var request : mergeWorkshopRequests(pzCore)) {
+            if (disabledWorkshop.contains(request.id()) || !seenWorkshop.add(request.id())) {
+                continue;
+            }
+            plan.add(new PzModsExtension.Entry(
+                    PzModsExtension.Kind.WORKSHOP,
+                    null,
+                    null,
+                    request.id(),
+                    request.label(),
+                    "workshop " + request.id(),
+                    true));
+        }
+        return plan;
+    }
+
+    /**
      * Merges the nested {@code workshop {}} block, the named {@code workshopMods} map,
      * and the plain {@code workshopIds} list, deduped by workshop ID (first label wins).
      * IDs marked disabled in the nested block are removed last.
@@ -593,14 +648,16 @@ public final class RunSupport {
 
     /** Writes the readable mod inventory next to the game's {@code default.txt}: combined plus per-source split lists. */
     static void writeModLists(Path modsDir, List<ModEntry> entries) throws IOException {
-        var local = entries.stream().filter(e -> e.tag().equals("local")).toList();
+        var local =
+                entries.stream().filter(e -> !e.tag().startsWith("workshop")).toList();
         var workshop =
                 entries.stream().filter(e -> e.tag().startsWith("workshop")).toList();
-        var combined =
-                new StringBuilder("# PzCore dev mods - generated by prepareRunDir, do not edit\n\n== local ==\n");
-        combined.append(formatEntries(local));
-        combined.append("\n== workshop ==\n");
-        combined.append(formatEntries(workshop));
+        var combined = new StringBuilder(
+                "# PzCore dev mods - generated by prepareRunDir, do not edit\n# load order (same as default.txt):\n\n");
+        var position = 1;
+        for (var entry : entries) {
+            combined.append(position++).append(". ").append(formatEntry(entry));
+        }
         Files.writeString(modsDir.resolve("pzcore-modlist.txt"), combined.toString());
         Files.writeString(
                 modsDir.resolve("pzcore-modlist-local.txt"),
@@ -613,16 +670,13 @@ public final class RunSupport {
     static String formatEntries(List<ModEntry> entries) {
         var out = new StringBuilder();
         for (var entry : entries) {
-            out.append(entry.name())
-                    .append(" (")
-                    .append(entry.id())
-                    .append(") [")
-                    .append(entry.tag())
-                    .append("] ")
-                    .append(entry.source())
-                    .append("\n");
+            out.append(formatEntry(entry));
         }
         return out.toString();
+    }
+
+    private static String formatEntry(ModEntry entry) {
+        return entry.name() + " (" + entry.id() + ") [" + entry.tag() + "] " + entry.source() + "\n";
     }
 
     /**

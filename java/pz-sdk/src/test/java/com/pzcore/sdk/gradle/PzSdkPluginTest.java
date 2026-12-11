@@ -10,6 +10,7 @@ import com.pzcore.sdk.TestJar;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.jar.Manifest;
 import java.util.zip.ZipFile;
 import org.gradle.api.GradleException;
@@ -80,6 +81,138 @@ class PzSdkPluginTest {
         assertEquals(
                 cacheDir.resolve(Path.of("PzCore", "pz-agent.jar")),
                 pzCore.getAgentJar().get().toPath());
+    }
+
+    @Test
+    void modsBlockPreservesDeclarationOrder() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var alpha = temp.resolve("alpha");
+        var beta = temp.resolve("beta");
+        var self = temp.resolve("self");
+
+        pzCore.mods(spec -> {
+            spec.local(alpha);
+            spec.workshop("Some Mod", "111111111");
+            spec.local(beta, false);
+            spec.self(self);
+            spec.workshop("222222222", false);
+        });
+
+        var plan = RunSupport.modPlan(project, pzCore);
+
+        assertEquals(
+                List.of("local", "workshop 111111111", "self"),
+                plan.stream().map(PzModsExtension.Entry::tag).toList());
+    }
+
+    @Test
+    void legacyEntriesAreAppendedAfterModsBlock() {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var alpha = temp.resolve("alpha");
+        var beta = temp.resolve("beta");
+
+        pzCore.mods(spec -> spec.local(alpha));
+        pzCore.getMods().add(beta.toFile());
+        pzCore.getWorkshop().id("333333333");
+        pzCore.getWorkshopIds().add("111111111");
+        pzCore.getWorkshopIds().add("444444444");
+        pzCore.getWorkshop().id("555555555", false);
+
+        var plan = RunSupport.modPlan(project, pzCore);
+
+        assertEquals(
+                List.of("local", "local", "workshop 333333333", "workshop 111111111", "workshop 444444444"),
+                plan.stream().map(PzModsExtension.Entry::tag).toList());
+    }
+
+    @Test
+    void prepareInstallsModsInDeclarationOrder() throws IOException {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var cache = temp.resolve("cache");
+        pzCore.getGameDir().set(fakeGameDir().toString());
+        pzCore.getCacheDir().set(cache.toFile());
+
+        var alpha = writeMod("alpha", "Alpha");
+        var self = writeMod("self", "SelfMod");
+        var beta = writeMod("beta", "Beta");
+        pzCore.mods(spec -> {
+            spec.local(alpha);
+            spec.self(self);
+            spec.workshop("999999999", false);
+            spec.local(beta);
+        });
+
+        var projectJar = project.getTasks()
+                .named("jar", org.gradle.api.tasks.bundling.Jar.class)
+                .get()
+                .getArchiveFile()
+                .get()
+                .getAsFile();
+        Files.createDirectories(projectJar.toPath().getParent());
+        Files.writeString(projectJar.toPath(), "jar");
+
+        RunSupport.prepare(project, pzCore);
+
+        var defaultTxt = Files.readString(cache.resolve("mods/default.txt"));
+        assertTrue(defaultTxt.indexOf("mod = Alpha,") < defaultTxt.indexOf("mod = SelfMod,"));
+        assertTrue(defaultTxt.indexOf("mod = SelfMod,") < defaultTxt.indexOf("mod = Beta,"));
+        assertFalse(defaultTxt.contains("999999999"));
+
+        var modList = Files.readString(cache.resolve("mods/pzcore-modlist.txt"));
+        assertTrue(modList.indexOf("1. Alpha") < modList.indexOf("2. SelfMod"));
+        assertTrue(modList.indexOf("2. SelfMod") < modList.indexOf("3. Beta"));
+
+        assertTrue(Files.isRegularFile(cache.resolve("mods/SelfMod/common/media/java/" + projectJar.getName())));
+    }
+
+    @Test
+    void duplicateModIdsKeepFirstEntry() throws IOException {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var cache = temp.resolve("cache");
+        pzCore.getGameDir().set(fakeGameDir().toString());
+        pzCore.getCacheDir().set(cache.toFile());
+
+        var first = writeMod("first", "SameId", "first");
+        var second = writeMod("second", "SameId", "second");
+        pzCore.mods(spec -> {
+            spec.local(first);
+            spec.local(second);
+        });
+
+        RunSupport.prepare(project, pzCore);
+
+        var defaultTxt = Files.readString(cache.resolve("mods/default.txt"));
+        assertEquals(1, defaultTxt.split("mod = SameId,", -1).length - 1);
+        assertEquals(
+                "first",
+                Files.readString(cache.resolve("mods/SameId/marker.txt")).trim());
+    }
+
+    @Test
+    void modProjectWiresSiblingJarTask() {
+        var project = newProject();
+        var alphaDir = temp.resolve("alpha");
+        var alpha = ProjectBuilder.builder()
+                .withName("alpha")
+                .withParent(project)
+                .withProjectDir(alphaDir.toFile())
+                .build();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+
+        // Register before the sibling applies java: this is the root-project case where
+        // the subproject build script has not run yet.
+        pzCore.mods(spec -> spec.modProject(alpha));
+        alpha.getPlugins().apply("java");
+
+        var jar = alpha.getTasks().getByName("jar");
+        var prepare = project.getTasks().getByName("prepareRunDir");
+        assertTrue(prepare.getDependsOn().stream()
+                .anyMatch(dep ->
+                        jar.equals(dep) || (dep instanceof TaskProvider<?> provider && jar.equals(provider.get()))));
     }
 
     @Test
@@ -227,6 +360,23 @@ class PzSdkPluginTest {
 
         var failure = assertThrows(GradleException.class, () -> execute(project));
         assertTrue(failure.getMessage().contains("PZ_GAME_DIR"), failure.getMessage());
+    }
+
+    private Path writeMod(String folder, String id) throws IOException {
+        return writeMod(folder, id, "content-" + folder);
+    }
+
+    private Path writeMod(String folder, String id, String marker) throws IOException {
+        var dir = Files.createDirectories(temp.resolve("mods").resolve(folder));
+        Files.writeString(dir.resolve("mod.info"), "name=" + id + "\nid=" + id + "\n");
+        Files.writeString(dir.resolve("marker.txt"), marker + "\n");
+        return dir;
+    }
+
+    private Path fakeGameDir() throws IOException {
+        var dir = Files.createDirectories(temp.resolve("game"));
+        TestJar.write(dir.resolve("projectzomboid.jar"), "zombie/gameStates/MainScreenState.class");
+        return dir;
     }
 
     private Project newProject() {

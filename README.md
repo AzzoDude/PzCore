@@ -241,14 +241,14 @@ pzCore {
     // Hot reload: true by default. Set false (or -PpzHotReload=false) to disable.
     hotReload.set(true)
 
-    // Local mod directories copied into the isolated dev cache by prepareRunDir.
-    mods.set(listOf(file("../mod")))
-
-    // Workshop mods: readable label + published file ID, or a plain ID.
-    // The last argument enables/disables the entry for this run.
-    workshop {
-        mod("Some Workshop Mod", "1234567890", true)
-        id("2345678901", false) // skipped: not checked, downloaded or enabled
+    // Ordered mod list. Declaration order is load order: prepareRunDir installs the
+    // entries in this order and writes the same order to default.txt.
+    mods {
+        local(file("../mods/library"))        // plain folder, copied as-is
+        modProject(project(":mods:alpha"))    // sibling Gradle project; its jar is built first
+        self()                                 // this project's <projectDir>/mod + built jar
+        workshop("Some Workshop Mod", "1234567890")
+        workshop("2345678901", false)          // skipped: not checked, downloaded or enabled
     }
 
     // Extra JVM args. -Xmx/-Xms replace the launcher's values; required game args
@@ -272,24 +272,38 @@ automatically before `prepareRunDir`, so the jar usually needs no explicit confi
 | `agentJar` | `Property<File>` | `<cacheDir>/PzCore/pz-agent.jar` | Jar passed as `-javaagent:` (`-PpzAgentJar`). The SDK build's `installAgentJar` task copies the built agent here automatically. |
 | `hotReload` | `Property<Boolean>` | `true` | Enables the dispatcher/watcher (`-PpzHotReload`; empty or `false` disables). |
 | `hotReloadDir` | `Property<File>` | `build/classes/java/main` | Classes directory recompiled on save and watched by the agent. |
-| `mods` | `ListProperty<File>` | empty | Local mod folders installed into the dev cache. |
-| `workshopIds` | `ListProperty<String>` | empty | Flat alternative to `workshop { id(...) }` (`-PpzWorkshopIds=111,222`). |
-| `workshopMods` | `MapProperty<String,String>` | empty | Flat alternative to `workshop { mod(...) }` (`label` to ID). |
-| `workshop {}` | nested block | empty | `mod(name,id,enabled)` and `id(id,enabled)`; enabled defaults to `true`. Disabled IDs are skipped entirely and win over flat entries. |
+| `mods {}` | ordered block | empty | Mod list whose call order is load order (see the methods below). |
+| `mods` | `ListProperty<File>` | empty | Legacy flat local-mod list, appended after `mods {}`. |
+| `workshopIds` | `ListProperty<String>` | empty | Legacy flat Workshop list (`-PpzWorkshopIds=111,222`), appended after `mods {}`. |
+| `workshopMods` | `MapProperty<String,String>` | empty | Legacy named Workshop map (`label` to ID), appended after `mods {}`. |
+| `workshop {}` | nested block | empty | Legacy `mod(name,id,enabled)` / `id(id,enabled)`; appended after `mods {}`. |
 | `jvmArgs` | `ListProperty<String>` | empty | Extra VM args; `-Xmx`/`-Xms` replace launcher values. |
 | `width`, `height` | `Property<String>` | `1280`, `720` | Window size written to `options.ini` (`-PpzWidth`/`-PpzHeight`). |
 | `cacheDir` | `Property<File>` | `Zomboid/` under the project | Isolated `-cachedir`; dev runs never touch the real save folder. |
 
-`prepareRunDir` builds the isolated cache: it writes `options.ini`, copies local and
-Workshop mods, enables them in `default.txt`, and writes a readable mod list. For each
-Workshop entry it checks the Steam library first; if the item is missing it downloads it
-with SteamCMD (or asks the Steam client to subscribe), verifies the content, and only then
-lets `runGame` start the game. A failed download stops the run instead of launching
-without the mod. `runGame` starts the game with the agent, the configured mod paths and,
-when enabled, the hot-reload classes directory. Workshop entries from the nested block,
-`workshopMods` and `workshopIds` are merged and deduplicated by ID (the first label wins).
-An entry with `enabled = false` is removed from the final list even if the same ID appears
-in a flat setting, so the disabled flag always wins.
+Inside `mods {}`:
+
+| Entry | What it adds |
+|---|---|
+| `local(path)` / `local(path, enabled)` | A mod folder copied as-is into the dev cache. |
+| `self()` / `self(dir)` / `self(dir, enabled)` | This project's mod, defaulting to `<projectDir>/mod`; its built jar is copied into the installed mod. |
+| `modProject(project)` / `project(project)` (and `enabled` overloads) | A sibling Gradle project's `<projectDir>/mod`; `prepareRunDir` and `runGame` depend on that project's `jar`, and the fresh jar is copied into the installed mod. |
+| `workshop(id)` / `workshop(name, id)` (and `enabled` overloads) | A Workshop item; `false` skips it entirely. |
+
+The call order inside `mods {}` is the load order. Disabled entries are skipped and do not
+occupy a position; duplicate mod IDs warn and keep the first declaration. Entries from the
+legacy flat settings and the nested `workshop {}` block are appended after the block in
+their previous order, so old build scripts keep working. A Workshop ID disabled in
+`mods {}` also suppresses the same ID from the legacy settings.
+
+`prepareRunDir` builds the isolated cache: it writes `options.ini`, installs the mods in
+that order, enables them in `default.txt`, and writes `pzcore-modlist.txt` with the same
+numbered order plus per-source split lists. For each Workshop entry it checks the Steam
+library first; if the item is missing it downloads it with SteamCMD (or asks the Steam
+client to subscribe), verifies the content, and only then lets `runGame` start the game.
+A failed download stops the run instead of launching without the mod. `runGame` starts the
+game with the agent, the configured mod paths and, when enabled, the hot-reload classes
+directory.
 
 All settings are lazy Gradle properties (`Property`, `ListProperty`, `MapProperty`), so
 they can also be supplied from `gradle.properties` or the command line, e.g.
