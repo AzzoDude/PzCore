@@ -1,3 +1,12 @@
+# PzCore
+
+Fail-open Java agent and security manager for Project Zomboid mods.
+
+[![Template](https://img.shields.io/badge/template-PzCoreTemplate-2ea44f?logo=github&logoColor=white)](https://github.com/ChaoswareHQ/PzCoreTemplate)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![Java 25](https://img.shields.io/badge/Java-25-007396?logo=openjdk&logoColor=white)](https://openjdk.org/)
+[![Rust](https://img.shields.io/badge/Rust-stable-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+
 ## Requirements
 
 &nbsp;&nbsp;&nbsp;&nbsp;<sub><img src="https://cdn.simpleicons.org/openjdk/007396" height="16" alt="OpenJDK"></sub> **Java 25** (JDK) - used by the agent and the stub tool<br>
@@ -58,3 +67,18 @@ pzStub {
 
 Run `./gradlew generateZombieStubs` once (it also runs before `compileJava`); it regenerates
 only when the game jar's SHA-256 changes.
+
+## Mod template
+
+The [PzCoreTemplate](https://github.com/ChaoswareHQ/PzCoreTemplate) repository is a ready-to-build
+mod project wired to the stub plugin:
+
+```powershell
+git clone https://github.com/ChaoswareHQ/PzCoreTemplate
+cd PzCoreTemplate
+./gradlew jar
+```
+
+Copy the built jar into `%USERPROFILE%\Zomboid\PzCore\mods`, or run `./gradlew deployMod`.
+Rename the `com.example` group and the `com.example.pz` package to your own mod id before
+publishing.
