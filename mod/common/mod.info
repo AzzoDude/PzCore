@@ -1,7 +1,7 @@
 name=PzCore
 id=PzCore
-author=ChaoswareHQ
-description=PzCore - Java modding framework for Project Zomboid: runtime method hooks and an IDE SDK for the game API.
+author=AzzoDude
+description=PzCore - Java modding framework for Project Zomboid.
 poster=poster.png
 icon=icon.png
 modversion=0.1.0

@@ -1,0 +1,206 @@
+package com.pzcore.agent.hotswap;
+
+import com.pzcore.agent.AgentLogger;
+import com.pzcore.agent.hooks.HookRegistry;
+import com.pzcore.agent.hooks.MethodHook;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.TypeKind;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.reflect.AccessFlag;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
+import java.nio.file.StandardWatchEventKinds;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
+/**
+ * Dispatch table that lets mod hooks be replaced while the game runs.
+ *
+ * <p>In hot reload mode the injected game code calls a generated dispatcher method instead of
+ * the hook method directly. The dispatcher forwards to the {@link MethodHandle} stored for its
+ * hook, so a reload only swaps the handle: new hook bodies, new fields and new signatures run
+ * without re-patching the game class. Hook classes are loaded by a fresh class loader on every
+ * reload, so their static state resets like a mod restart.
+ *
+ * <p>Everything here is fail-open: a dispatcher that cannot be generated falls back to the
+ * original direct call, and a reload that fails keeps the previous handle.
+ */
+public final class HotReload {
+    public static final String PROPERTY = "pzcore.hotReload";
+
+    private static final int MAX_DISPATCHERS = 4096;
+    private static final long DEBOUNCE_MILLIS = 300L;
+    private static final ClassDesc SELF = ClassDesc.of("com.pzcore.agent.hotswap.HotReload");
+    private static final ClassDesc METHOD_HANDLE = ClassDesc.of("java.lang.invoke.MethodHandle");
+    private static final MethodTypeDesc HANDLE = MethodTypeDesc.of(METHOD_HANDLE, ConstantDescs.CD_int);
+    private static final AtomicReferenceArray<MethodHandle> HANDLES = new AtomicReferenceArray<>(MAX_DISPATCHERS);
+    private static final Map<String, Dispatcher> DISPATCHERS = new ConcurrentHashMap<>();
+    private static final AtomicInteger NEXT_ID = new AtomicInteger();
+    private static volatile boolean active;
+    private static volatile AgentLogger logger = AgentLogger.stderr();
+
+    private record Dispatcher(int id, ClassDesc owner) {}
+
+    private HotReload() {}
+
+    public static void enable(AgentLogger log) {
+        logger = log;
+        active = true;
+    }
+
+    public static boolean active() {
+        return active;
+    }
+
+    /** Owner of the injected call: the dispatcher when registered, the hook class otherwise. */
+    public static ClassDesc ownerFor(MethodHook hook) {
+        if (!active) {
+            return ClassDesc.of(hook.hookClass().replace('/', '.'));
+        }
+        var dispatcher = DISPATCHERS.get(key(hook));
+        return dispatcher == null ? ClassDesc.of(hook.hookClass().replace('/', '.')) : dispatcher.owner();
+    }
+
+    /** Creates the dispatcher for a hook once and binds it to the hook method in {@code loader}. */
+    public static ClassDesc register(MethodHook hook, ClassLoader loader) {
+        var existing = DISPATCHERS.get(key(hook));
+        if (existing != null) {
+            return existing.owner();
+        }
+        synchronized (DISPATCHERS) {
+            existing = DISPATCHERS.get(key(hook));
+            if (existing != null) {
+                return existing.owner();
+            }
+            var id = NEXT_ID.getAndIncrement();
+            if (id >= MAX_DISPATCHERS) {
+                logger.log("hot reload: dispatcher limit reached, hook " + hook.hookMethod() + " stays static");
+                return null;
+            }
+            var owner = ClassDesc.of("com.pzcore.agent.hotswap.Dispatch" + id);
+            try {
+                var bytes = dispatcherBytes(owner, id, hook.hookSignature().type());
+                MethodHandles.lookup().defineClass(bytes);
+                HANDLES.set(id, resolve(hook, loader));
+                DISPATCHERS.put(key(hook), new Dispatcher(id, owner));
+                return owner;
+            } catch (Throwable t) {
+                logger.log("hot reload: no dispatcher for " + hook.hookMethod() + ": " + t);
+                return null;
+            }
+        }
+    }
+
+    /** Points the hook's dispatcher at a new implementation. */
+    public static void retarget(MethodHook hook, MethodHandle handle) {
+        var dispatcher = DISPATCHERS.get(key(hook));
+        if (dispatcher != null) {
+            HANDLES.set(dispatcher.id(), handle);
+        }
+    }
+
+    /** Called from generated dispatcher bytecode. Descriptor must not change. */
+    public static MethodHandle handle(int id) {
+        return HANDLES.get(id);
+    }
+
+    /** Watches {@code classesDir} and reloads every registered hook on class file changes. */
+    public static void watch(Path classesDir, URL[] urls, HookRegistry registry) {
+        var thread = new Thread(() -> loop(classesDir, urls, registry), "pzcore-hot-reload");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void loop(Path classesDir, URL[] urls, HookRegistry registry) {
+        try (var service = FileSystems.getDefault().newWatchService()) {
+            classesDir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY);
+            while (true) {
+                service.take();
+                Thread.sleep(DEBOUNCE_MILLIS);
+                for (var key = service.poll(); key != null; key = service.poll()) {
+                    key.pollEvents();
+                    key.reset();
+                }
+                reload(urls, registry);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable t) {
+            logger.log("hot reload stopped: " + t.getClass().getName());
+        }
+    }
+
+    private static void reload(URL[] urls, HookRegistry registry) {
+        var loader = new URLClassLoader(urls, HotReload.class.getClassLoader());
+        var reloaded = 0;
+        var kept = 0;
+        for (var hooks : registry.all().values()) {
+            for (var hook : hooks) {
+                var dispatcher = DISPATCHERS.get(key(hook));
+                if (dispatcher == null) {
+                    continue;
+                }
+                try {
+                    HANDLES.set(dispatcher.id(), resolve(hook, loader));
+                    reloaded++;
+                } catch (Throwable _) {
+                    kept++;
+                }
+            }
+        }
+        if (kept > 0) {
+            logger.log("hot reload: " + reloaded + " hooks reloaded, " + kept
+                    + " kept old code (restart for signature changes)");
+        } else {
+            logger.log("hot reload: " + reloaded + " hooks reloaded");
+        }
+    }
+
+    private static MethodHandle resolve(MethodHook hook, ClassLoader loader) throws ReflectiveOperationException {
+        var owner = Class.forName(hook.hookClass().replace('/', '.'), false, loader);
+        var type = MethodType.fromMethodDescriptorString(hook.hookDescriptor(), loader);
+        try {
+            return MethodHandles.publicLookup().findStatic(owner, hook.hookMethod(), type);
+        } catch (IllegalAccessException _) {
+            return MethodHandles.privateLookupIn(owner, MethodHandles.lookup())
+                    .findStatic(owner, hook.hookMethod(), type);
+        }
+    }
+
+    private static byte[] dispatcherBytes(ClassDesc owner, int id, MethodTypeDesc type) {
+        return ClassFile.of().build(owner, classBuilder -> {
+            classBuilder.withFlags(AccessFlag.PUBLIC, AccessFlag.FINAL, AccessFlag.SUPER);
+            classBuilder.withMethodBody("call", type, AccessFlag.PUBLIC.mask() | AccessFlag.STATIC.mask(), code -> {
+                code.loadConstant(id);
+                code.invokestatic(SELF, "handle", HANDLE);
+                var parameters = type.parameterList();
+                for (var i = 0; i < parameters.size(); i++) {
+                    var kind = TypeKind.fromDescriptor(parameters.get(i).descriptorString())
+                            .asLoadable();
+                    code.loadLocal(kind, code.parameterSlot(i));
+                }
+                code.invokevirtual(METHOD_HANDLE, "invokeExact", type);
+                var returnType = type.returnType();
+                if (returnType.equals(ConstantDescs.CD_void)) {
+                    code.return_();
+                } else {
+                    code.return_(TypeKind.fromDescriptor(returnType.descriptorString())
+                            .asLoadable());
+                }
+            });
+        });
+    }
+
+    private static String key(MethodHook hook) {
+        return hook.hookClass() + "#" + hook.hookMethod() + hook.hookDescriptor() + hook.phase();
+    }
+}

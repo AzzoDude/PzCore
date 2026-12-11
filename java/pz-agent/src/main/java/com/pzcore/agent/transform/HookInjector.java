@@ -2,6 +2,7 @@ package com.pzcore.agent.transform;
 
 import com.pzcore.agent.AgentLogger;
 import com.pzcore.agent.hooks.MethodHook;
+import com.pzcore.agent.hotswap.HotReload;
 import com.pzcore.agent.method.MethodSignature;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
@@ -134,11 +135,7 @@ public final class HookInjector {
     private record PreparedHook(MethodHook hook, MethodHook.Kind kind, MethodTypeDesc typeDesc, ClassDesc owner) {
         static PreparedHook of(MethodHook hook) {
             var signature = hook.hookSignature();
-            return new PreparedHook(
-                    hook,
-                    hook.kind(signature),
-                    signature.type(),
-                    ClassDesc.of(hook.hookClass().replace('/', '.')));
+            return new PreparedHook(hook, hook.kind(signature), signature.type(), HotReload.ownerFor(hook));
         }
     }
 

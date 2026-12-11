@@ -1,12 +1,16 @@
 package com.pzcore.agent;
 
 import com.pzcore.agent.api.GameApiIndex;
+import com.pzcore.agent.hotswap.HotReload;
+import com.pzcore.agent.mods.LoadedMods;
 import com.pzcore.agent.mods.ModLoader;
 import com.pzcore.agent.mods.ModSignatures;
 import com.pzcore.agent.transform.HookInjector;
 import com.pzcore.agent.transform.PzCoreTransformer;
 import com.pzcore.agent.transform.TransformStats;
 import java.lang.instrument.Instrumentation;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,7 +96,12 @@ public final class PzCoreAgent {
             return;
         }
         var mods = ModLoader.load(modsDirs(), () -> GameApiIndex.load(LOG), LOG);
-        appendModJars(inst, mods.jars());
+        var hotReloadDir = hotReloadDir();
+        if (hotReloadDir == null) {
+            appendModJars(inst, mods.jars());
+        } else {
+            startHotReload(mods, hotReloadDir);
+        }
         var injector = new HookInjector(LOG);
         var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
             try {
@@ -108,6 +117,40 @@ public final class PzCoreAgent {
         }
         if (!mods.registry().isEmpty()) {
             LOG.log("hooks: " + mods.registry().size() + " target classes");
+        }
+    }
+
+    private static Path hotReloadDir() {
+        var value = System.getProperty(HotReload.PROPERTY);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Path.of(value);
+        } catch (InvalidPathException _) {
+            LOG.log("hot reload: invalid directory " + value);
+            return null;
+        }
+    }
+
+    private static void startHotReload(LoadedMods mods, Path classesDir) {
+        try {
+            var urls = new ArrayList<URL>();
+            urls.add(classesDir.toUri().toURL());
+            for (var jar : mods.jars()) {
+                urls.add(jar.toUri().toURL());
+            }
+            var loader = new URLClassLoader(urls.toArray(URL[]::new), PzCoreAgent.class.getClassLoader());
+            HotReload.enable(LOG);
+            for (var hooks : mods.registry().all().values()) {
+                for (var hook : hooks) {
+                    HotReload.register(hook, loader);
+                }
+            }
+            HotReload.watch(classesDir, urls.toArray(URL[]::new), mods.registry());
+            LOG.log("hot reload: watching " + classesDir);
+        } catch (Throwable t) {
+            LOG.log("hot reload unavailable: " + t.getClass().getName());
         }
     }
 
@@ -230,6 +273,7 @@ public final class PzCoreAgent {
     /** Called from injected hook guards when a mod hook throws. Descriptor must not change. */
     public static void hookFailed(Throwable throwable) {
         try {
+            throwable.printStackTrace();
             var count = HOOK_FAILURES.incrementAndGet();
             if (count <= MAX_HOOK_FAILURES) {
                 LOG.log("hook failed: " + throwable.getClass().getName());

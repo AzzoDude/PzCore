@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.pzcore.agent.hooks.MethodHook;
+import com.pzcore.agent.hotswap.HotReload;
+import com.pzcore.agent.hotswap.SampleHooks;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.Map;
@@ -244,6 +247,38 @@ class HookInjectorTest {
         type.getMethod("render").invoke(instance);
 
         assertEquals(null, type.getField("thrown").get(instance));
+    }
+
+    @Test
+    void hotReloadDispatcherCanBeRetargeted() throws Exception {
+        HotReload.enable(message -> {});
+        var hook = new MethodHook(
+                SampleHooks.class.getName().replace('.', '/'),
+                "onStatik",
+                "(I)V",
+                List.of("statik"),
+                "(I)",
+                "(I)V",
+                true,
+                MethodHook.Phase.ENTER);
+        HotReload.register(hook, getClass().getClassLoader());
+        var bytes = inject(hook);
+        java.nio.file.Files.write(java.nio.file.Path.of("build", "hot-target.class"), bytes);
+        var type = load(bytes);
+
+        var owner = HotReload.ownerFor(hook);
+        var dispatcher = Class.forName(owner.packageName() + "." + owner.displayName());
+        dispatcher.getMethod("call", int.class).invoke(null, 4);
+        assertEquals(4, SampleHooks.last);
+
+        type.getMethod("statik", int.class).invoke(null, 5);
+        assertEquals(5, SampleHooks.last);
+
+        HotReload.retarget(
+                hook, MethodHandles.publicLookup().unreflect(SampleHooks.class.getMethod("onStatikAgain", int.class)));
+
+        type.getMethod("statik", int.class).invoke(null, 5);
+        assertEquals(10, SampleHooks.last);
     }
 
     private static MethodHook enter(String targetMethod, String params, String descriptor) {
