@@ -1,12 +1,60 @@
+<p align="center">
+  <img src="assets/thumbnails.png" alt="PzCore" width="320">
+</p>
+
 # PzCore
 
-Fail-open Java agent, security manager, and modding SDK for Project Zomboid.
+A Java modding framework for Project Zomboid - hook game methods at runtime without touching game files.
 
 [![Template](https://img.shields.io/badge/template-PzCoreTemplate-2ea44f?logo=github&logoColor=white)](https://github.com/ChaoswareHQ/PzCoreTemplate)
 [![Gradle plugin](https://img.shields.io/badge/Gradle-pz--sdk-02303A?logo=gradle&logoColor=white)](https://github.com/ChaoswareHQ/PzCore)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Java 25](https://img.shields.io/badge/Java-25-007396?logo=openjdk&logoColor=white)](https://openjdk.org/)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+
+## What is PzCore?
+
+PzCore is a framework for writing Java mods for Project Zomboid without editing or replacing
+game files. A mod is an ordinary jar containing plain static methods; the PzCore agent finds
+those methods by name, patches the matching game classes in memory, and calls the mod before,
+after, or instead of each targeted method.
+
+Around the agent, the project provides the rest of the modding toolchain:
+
+| Part | Purpose |
+| --- | --- |
+| `java/pz-agent` | the runtime agent: discovers mod jars, resolves hook targets, injects calls |
+| `java/pz-sdk` | Gradle SDK plugin: harvests `zombie.jar` API stubs so the game API compiles in the IDE |
+| `crates/pzcore-security` | Rust library: game discovery (Steam/GOG), mod inventory and risk, profiles, install/uninstall, LPAC sandbox launcher |
+| `crates/pzcore` | `PzCore.exe`, the thin manager binary built on the library |
+| `mod/` | PzCore's own mod metadata (`mod.info`, poster, icon, Workshop preview) |
+| `PzCoreTemplate` | starter mod project (separate repository) |
+
+## How it works
+
+1. **Startup.** The game launcher is configured once with `-javaagent:pz-agent.jar`. At
+   `premain`, before the game's main class runs, the agent registers a
+   `ClassFileTransformer`. It is fail-open by design: if the agent, a mod, or a single hook
+   fails, that piece is disabled and the game still starts.
+2. **Discovery.** Mod jars are collected recursively from `~/Zomboid/PzCore/mods` and
+   `~/Zomboid/mods` (including the Workshop layout `<ModID>/<version>/media/java/*.jar`).
+   Hook methods are found by convention: `public static onEnter<Method>` and
+   `onExit<Method>`. No annotations, manifests, or target strings are needed.
+3. **Resolution.** The first parameter that is a game class is the instance receiver;
+   otherwise the target must be a unique static method found in a one-time index of the game
+   jar (`GameApiIndex`). The hook descriptor picks the kind: `boolean` enter = cancelling
+   hook, non-void exit = return override, trailing `Throwable` = observe the exception.
+4. **Injection.** When a targeted game class is loaded, the transformer parses it and injects
+   a guarded call to the hook using `java.lang.classfile`, the JDK's own bytecode API. There
+   is no ByteBuddy, ASM, or relocation step, and the agent has no runtime dependencies
+   (`java.base` and `java.instrument` only).
+5. **Isolation.** Every injected call is wrapped in a per-hook guard with bounded logging, and
+   the transformer disables itself after repeated failures. Constructors and static
+   initializers are never hooked, and hook parameters are copies, so a mod cannot corrupt the
+   game method it observes.
+
+Mods can be signed or unsigned. The agent logs the state per jar, never loads a jar with an
+invalid signature, and can require signatures with `-Dpzcore.mods.requireSigned=true`.
 
 ## Requirements
 
@@ -48,6 +96,28 @@ Mod jars are loaded unsigned by default. The agent logs `signed` or `unsigned` p
 loads a jar whose signature is invalid. Require signatures with
 `-Dpzcore.mods.requireSigned=true`.
 
+## Configuration
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `-Dpzcore.agent.enabled=false` | `true` | kill switch: the agent registers nothing |
+| `-Dpzcore.mods=<path>` | two mod roots | scans only this mod folder |
+| `-Dpzcore.mods.requireSigned=true` | `false` | refuses unsigned mod jars |
+| `-Dpzcore.gameJar=<path>` | from `java.class.path` | game jar used to resolve static targets |
+| `-Dpzcore.stats=true` | `false` | logs transform statistics at shutdown |
+
+## Safety limits
+
+Mods are treated as untrusted input:
+
+- A jar with an invalid signature is never loaded; unsigned jars load but are logged.
+- At most 512 mod jars are appended, and every appended jar is logged.
+- Per jar: 4096 zip entries, 64 MiB inflated and 1 MiB per class.
+- All jars share a 256 MiB scan budget.
+- Hook failures are logged at most 5 times, then silenced; the transformer disables itself
+  after 5 transform failures.
+- Anything unexpected is contained: the agent fails open and the game still launches.
+
 ## Relation to ZombieBuddy
 
 [ZombieBuddy](https://github.com/zed-0xff/ZombieBuddy) is another Java modding framework for
@@ -69,6 +139,37 @@ launch as separate agents (`-javaagent:pz-agent.jar` plus ZombieBuddy's `-javaag
 Windows, its native loader), because the PzCore installer preserves foreign vmArgs. Hook order
 between the two agents is not defined, and coexistence on the same target method has not been
 verified yet.
+
+The same hook written for each framework:
+
+```java
+// ZombieBuddy
+@Patch(className = "zombie.SomeGameClass", methodName = "someMethod")
+public static class MyPatch {
+    @Patch.OnEnter
+    public static void enter(@Patch.This SomeGameClass self, @Patch.Argument(0) int value) {
+        System.out.println("called with " + value);
+    }
+
+    @Patch.OnExit
+    public static void exit(@Patch.Return boolean result) {
+        System.out.println("returned " + result);
+    }
+}
+```
+
+```java
+// PzCore - a plain static method, no annotations
+public final class MyHooks {
+    public static void onEnterSomeMethod(SomeGameClass self, int value) {
+        System.out.println("called with " + value);
+    }
+
+    public static void onExitSomeMethod(SomeGameClass self, int value, boolean result) {
+        System.out.println("returned " + result);
+    }
+}
+```
 
 ## PzCore SDK (Gradle plugin)
 
