@@ -85,6 +85,7 @@ val pzGameDir =
         )
 
 val pzModsDir = providers.gradleProperty("pzModsDir").map { file(it) }
+val pzHotReloadDir = providers.gradleProperty("pzHotReload").map { file(it) }
 val pzRunDir = layout.buildDirectory.dir("pz-run")
 val pzModSource = rootDir.parentFile.resolve("mod")
 
@@ -168,6 +169,7 @@ tasks.register<JavaExec>("runGame") {
         val devArgs =
             mutableListOf("-javaagent:${agentJar.get().asFile.absolutePath}").apply {
                 pzModsDir.orNull?.let { add("-Dpzcore.mods=${it.absolutePath}") }
+                pzHotReloadDir.orNull?.let { add("-Dpzcore.hotReload=${it.absolutePath}") }
             }
         jvmArgs(vmArgs.filterNot { it.startsWith("-javaagent:") } + devArgs)
         args("-cachedir=${pzRunDir.get().asFile.absolutePath}")

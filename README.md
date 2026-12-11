@@ -123,6 +123,16 @@ where PzCore is installed automatically).
 | `-Dpzcore.mods.requireSigned=true` | `false` | refuses unsigned mod jars |
 | `-Dpzcore.gameJar=<path>` | from `java.class.path` | game jar used to resolve static targets |
 | `-Dpzcore.stats=true` | `false` | logs transform statistics at shutdown |
+| `-Dpzcore.hotReload=<classes dir>` | off | reloads mod hooks live while the game runs |
+
+## Hot reload
+
+With `-Dpzcore.hotReload=<classes dir>` the agent routes every hook through a generated
+dispatcher and loads mod classes in a fresh class loader. When the IDE recompiles a class,
+the dispatcher is repointed: new hook bodies, new fields and changed signatures run without
+restarting the game, and mod static state resets like a mod restart. Changes that alter the
+game-side call shape (new target method, new parameter list) still need a restart. A failed
+reload keeps the previous code running.
 
 ## Safety limits
 
