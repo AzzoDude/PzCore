@@ -12,4 +12,10 @@ readme.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zip.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Isolation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
