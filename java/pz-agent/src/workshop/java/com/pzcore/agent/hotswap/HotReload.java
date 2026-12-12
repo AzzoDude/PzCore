@@ -4,6 +4,7 @@ import com.pzcore.agent.AgentLogger;
 import com.pzcore.agent.hooks.HookRegistry;
 import com.pzcore.agent.hooks.MethodHook;
 import java.lang.constant.ClassDesc;
+import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandle;
 import java.net.URL;
 import java.nio.file.Path;
@@ -22,6 +23,10 @@ public final class HotReload {
     private HotReload() {}
 
     public static void enable(AgentLogger log) {}
+
+    public static void enable(AgentLogger log, Instrumentation inst) {}
+
+    public static void enqueueHookClass(String internalName) {}
 
     public static ClassDesc dispatcherFor(MethodHook hook) {
         return null;

@@ -131,4 +131,13 @@ public abstract class PzCoreExtension implements ExtensionAware {
 
     /** Isolated game cache directory ({@code -cachedir}). Default: project-local {@code Zomboid/}. */
     public abstract Property<File> getCacheDir();
+
+    /**
+     * JVM home used to launch the game in {@code runGame}. Unset by default: the toolchain
+     * launcher (or the game's bundled JRE when no launcher is present) runs the game. Set
+     * this to a JetBrains Runtime home (for example an IntelliJ IDEA {@code jbr} directory)
+     * to enable live reload of faithful override hooks: the SDK then also passes
+     * {@code -XX:+AllowEnhancedClassRedefinition}. Convention: {@code -PpzJavaHome}.
+     */
+    public abstract Property<String> getJavaHome();
 }

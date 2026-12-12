@@ -8,14 +8,19 @@ import com.pzcore.agent.mods.ModSignatures;
 import com.pzcore.agent.transform.HookInjector;
 import com.pzcore.agent.transform.PzCoreTransformer;
 import com.pzcore.agent.transform.TransformStats;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -104,24 +109,41 @@ public final class PzCoreAgent {
             return;
         }
         var mods = ModLoader.load(modsDirs(), () -> GameApiIndex.load(LOG), LOG);
-        var injector = new HookInjector(LOG, hookBytes(mods.jars()));
-        var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
-            try {
-                inst.removeTransformer(self);
-            } catch (Throwable _) {
-                // Best-effort removal: the transformer is disabled either way.
-            }
-        });
+        var hotReloadDir = hotReloadDir();
+        var freshHookBytes = new ConcurrentHashMap<String, byte[]>();
+        var knownHookClasses = new HashSet<String>();
+        mods.registry().all().values().forEach(hooks -> hooks.forEach(hook -> knownHookClasses.add(hook.hookClass())));
+        var injector = new HookInjector(LOG, hookBytes(mods.jars(), hotReloadDir, freshHookBytes));
+        var transformer = new PzCoreTransformer(
+                mods.registry(),
+                injector,
+                new TransformStats(),
+                LOG,
+                self -> {
+                    try {
+                        inst.removeTransformer(self);
+                    } catch (Throwable _) {
+                        // Best-effort removal: the transformer is disabled either way.
+                    }
+                },
+                (name, bytes) -> {
+                    // A debugger redefined a mod class: remember its fresh bytes for the next
+                    // retransplant and queue its target classes for reload.
+                    if (knownHookClasses.contains(name)) {
+                        freshHookBytes.put(name, bytes);
+                        HotReload.enqueueHookClass(name);
+                    }
+                });
         // Register the transformer before resolving any hook class: resolving a hook
         // loads its referenced game classes, and classes loaded before the transformer
-        // exists can never be injected (the transformer cannot retransform).
-        inst.addTransformer(transformer, false);
-        var hotReloadDir = hotReloadDir();
+        // exists can never be injected (the transformer cannot retransform). Registered as
+        // retransformable so hot reload can retransplant already-loaded game classes.
+        inst.addTransformer(transformer, true);
         if (hotReloadDir == null) {
             appendModJars(inst, mods.jars());
             warnInstanceHooks(mods.registry());
         } else {
-            startHotReload(mods, hotReloadDir);
+            startHotReload(mods, hotReloadDir, inst);
         }
         if (TransformStats.isEnabled()) {
             Runtime.getRuntime()
@@ -168,7 +190,7 @@ public final class PzCoreAgent {
         }
     }
 
-    private static void startHotReload(LoadedMods mods, Path classesDir) {
+    private static void startHotReload(LoadedMods mods, Path classesDir, Instrumentation inst) {
         try {
             var urls = new ArrayList<URL>();
             urls.add(classesDir.toUri().toURL());
@@ -176,7 +198,7 @@ public final class PzCoreAgent {
                 urls.add(jar.toUri().toURL());
             }
             var loader = new URLClassLoader(urls.toArray(URL[]::new), PzCoreAgent.class.getClassLoader());
-            HotReload.enable(LOG);
+            HotReload.enable(LOG, inst);
             HotReload.registerAll(
                     mods.registry().all().values().stream()
                             .flatMap(List::stream)
@@ -190,44 +212,71 @@ public final class PzCoreAgent {
     }
 
     /**
-     * Resolves hook class bytes for override transplants: mod jars first (they are not yet
-     * appended when the transformer is registered), then the system class loader (game jar
-     * and already-appended mod jars). Results are cached per class; transforms run once per
-     * target class.
+     * Resolves hook class bytes for override transplants. Order: bytes recorded from a
+     * debugger redefinition, then (in hot-reload mode) the watched classes directory, then
+     * mod jars (not yet appended when the transformer is registered), then the system class
+     * loader (game jar and already-appended mod jars). Outside hot-reload mode results are
+     * cached per class; in hot-reload mode the classes directory and recorded bytes are
+     * re-read on every transform so recompiles are picked up.
      */
-    private static Function<String, byte[]> hookBytes(List<Path> jars) {
-        var cache = new ConcurrentHashMap<String, Optional<byte[]>>();
-        return internalName -> cache.computeIfAbsent(internalName, name -> {
-                    var entry = name + ".class";
-                    for (var jar : jars) {
-                        try (var file = new JarFile(jar.toFile())) {
-                            var zipEntry = file.getEntry(entry);
-                            if (zipEntry == null) {
-                                continue;
-                            }
-                            try (var in = file.getInputStream(zipEntry)) {
-                                var bytes = in.readNBytes((1 << 20) + 1);
-                                if (bytes.length <= (1 << 20)) {
-                                    return Optional.of(bytes);
-                                }
-                            }
-                        } catch (Throwable _) {
-                            // Try the next jar / the system class loader.
-                        }
-                    }
-                    try (var in = ClassLoader.getSystemResourceAsStream(entry)) {
-                        if (in != null) {
-                            var bytes = in.readNBytes((1 << 20) + 1);
-                            if (bytes.length <= (1 << 20)) {
-                                return Optional.of(bytes);
-                            }
+    private static Function<String, byte[]> hookBytes(List<Path> jars, Path hotReloadDir, Map<String, byte[]> fresh) {
+        if (hotReloadDir != null) {
+            return internalName -> {
+                var recorded = fresh.get(internalName);
+                if (recorded != null) {
+                    return recorded;
+                }
+                var entry = internalName + ".class";
+                var file = hotReloadDir.resolve(entry);
+                if (Files.isRegularFile(file)) {
+                    try (var in = Files.newInputStream(file)) {
+                        var bytes = readCapped(in);
+                        if (bytes != null) {
+                            return bytes;
                         }
                     } catch (Throwable _) {
-                        // Unavailable: the transplant logs and skips the hook.
+                        // Fall through to jars / system class loader.
                     }
-                    return Optional.empty();
-                })
+                }
+                return readFromJarsAndSystem(jars, entry);
+            };
+        }
+        var cache = new ConcurrentHashMap<String, Optional<byte[]>>();
+        return internalName -> cache.computeIfAbsent(
+                        internalName, name -> Optional.ofNullable(readFromJarsAndSystem(jars, name + ".class")))
                 .orElse(null);
+    }
+
+    private static byte[] readFromJarsAndSystem(List<Path> jars, String entry) {
+        for (var jar : jars) {
+            try (var file = new JarFile(jar.toFile())) {
+                var zipEntry = file.getEntry(entry);
+                if (zipEntry == null) {
+                    continue;
+                }
+                try (var in = file.getInputStream(zipEntry)) {
+                    var bytes = readCapped(in);
+                    if (bytes != null) {
+                        return bytes;
+                    }
+                }
+            } catch (Throwable _) {
+                // Try the next jar / the system class loader.
+            }
+        }
+        try (var in = ClassLoader.getSystemResourceAsStream(entry)) {
+            if (in != null) {
+                return readCapped(in);
+            }
+        } catch (Throwable _) {
+            // Unavailable: the transplant logs and skips the hook.
+        }
+        return null;
+    }
+
+    private static byte[] readCapped(InputStream in) throws IOException {
+        var bytes = in.readNBytes((1 << 20) + 1);
+        return bytes.length <= (1 << 20) ? bytes : null;
     }
 
     /** Instance patches run only through the hot-reload dispatcher; say so in direct mode. */

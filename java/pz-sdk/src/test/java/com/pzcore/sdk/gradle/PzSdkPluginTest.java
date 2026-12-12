@@ -417,4 +417,16 @@ class PzSdkPluginTest {
         var task = project.getTasks().getByName("generateZombieStubs");
         task.getActions().forEach(action -> action.execute(task));
     }
+
+    @Test
+    void detectsJetBrainsRuntimeFromReleaseFile(@TempDir Path home) throws IOException {
+        assertFalse(RunSupport.isJetBrainsRuntime(null));
+        assertFalse(RunSupport.isJetBrainsRuntime(home));
+
+        Files.writeString(home.resolve("release"), "IMPLEMENTOR=\"Eclipse Adoptium\"\n");
+        assertFalse(RunSupport.isJetBrainsRuntime(home));
+
+        Files.writeString(home.resolve("release"), "IMPLEMENTOR=\"JetBrains s.r.o.\"\nJAVA_VERSION=\"25\"\n");
+        assertTrue(RunSupport.isJetBrainsRuntime(home));
+    }
 }

@@ -11,6 +11,9 @@ import org.gradle.api.Task;
 import org.gradle.api.UnknownTaskException;
 import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.compile.JavaCompile;
+import org.gradle.jvm.toolchain.JavaLanguageVersion;
+import org.gradle.jvm.toolchain.JavaToolchainService;
+import org.gradle.jvm.toolchain.JvmVendorSpec;
 
 /**
  * Generates {@code zombie.jar} API stubs from the local Project Zomboid install and puts
@@ -80,6 +83,7 @@ public class PzSdkPlugin implements Plugin<Project> {
                                 .getProjectDirectory()
                                 .dir("Zomboid")
                                 .getAsFile()));
+        pzCore.getJavaHome().convention(project.getProviders().gradleProperty("pzJavaHome"));
 
         var generate = project.getTasks().register("generateZombieStubs", GenerateZombieStubsTask.class, task -> {
             task.setGroup("pzcore");
@@ -100,6 +104,19 @@ public class PzSdkPlugin implements Plugin<Project> {
         var runGame = project.getTasks().register("runGame", JavaExec.class, task -> {
             task.setGroup("pzcore");
             task.setDescription("Runs Project Zomboid windowed with the PzCore agent (pzCore DSL).");
+            // pzCore.javaHome picks the game JVM. The launcher property is final by execution
+            // time, so this must happen in configuration: select a JetBrains Runtime 25
+            // launcher (RunSupport validates/probes the configured home itself and falls
+            // back to setting the executable when no launcher resolves).
+            var configuredHome = pzCore.getJavaHome().getOrNull();
+            if (configuredHome != null && !configuredHome.isBlank()) {
+                var toolchains = project.getExtensions().getByType(JavaToolchainService.class);
+                task.getJavaLauncher()
+                        .set(toolchains.launcherFor(spec -> {
+                            spec.getLanguageVersion().set(JavaLanguageVersion.of(25));
+                            spec.getVendor().set(JvmVendorSpec.JETBRAINS);
+                        }));
+            }
             task.dependsOn(prepareRunDir);
             dependOnJarIfPresent(project, task);
             // Input (not dependsOn): Gradle infers the producing task when the agent jar is

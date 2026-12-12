@@ -158,19 +158,74 @@ public final class RunSupport {
                 .map(Path::toString)
                 .collect(Collectors.joining(";"));
 
-        var jreJava = gameDir.resolve("jre64/bin/java.exe");
-        if (Files.isRegularFile(jreJava) && !task.getJavaLauncher().isPresent()) {
-            // No toolchain launcher (e.g. a root project without the java plugin): run on
-            // the game's bundled JRE. When the java plugin supplied a launcher, keep it -
-            // Gradle rejects an executable/launcher pair from different installs, and the
-            // project toolchain JVM runs the game fine.
-            task.setExecutable(jreJava.toString());
+        // pzCore.javaHome is the single explicit JVM selector: when set it replaces the
+        // toolchain launcher entirely. When unset, the previous selection stands (toolchain
+        // launcher, or the game's bundled JRE when no launcher is present).
+        var configuredJavaHome = pzCore.getJavaHome().getOrNull();
+        var javaHomeConfigured = configuredJavaHome != null && !configuredJavaHome.isBlank();
+        Path effectiveJavaHome = null;
+        if (javaHomeConfigured) {
+            var home = project.file(configuredJavaHome).toPath();
+            var javaExe = home.resolve("bin/java.exe");
+            if (!Files.isRegularFile(javaExe)) {
+                javaExe = home.resolve("bin/java");
+            }
+            if (!Files.isRegularFile(javaExe)) {
+                throw new GradleException("pzCore.javaHome does not contain a java executable: " + home
+                        + " (set it to a JDK/JRE home such as a JetBrains Runtime directory,"
+                        + " or unset it to use the toolchain/game JRE)");
+            }
+            Path launcherHome = null;
+            try {
+                var launcher = task.getJavaLauncher().getOrNull();
+                if (launcher != null) {
+                    launcherHome = launcher.getMetadata().getInstallationPath().getAsFile().toPath();
+                }
+            } catch (RuntimeException _) {
+                launcherHome = null;
+            }
+            if (launcherHome == null) {
+                // No launcher resolved (no JetBrains toolchain found): the executable is the
+                // only selector Gradle accepts in this state.
+                task.setExecutable(javaExe.toString());
+                effectiveJavaHome = home;
+                project.getLogger().lifecycle("game java: {} (pzCore.javaHome)", home);
+            } else {
+                effectiveJavaHome = launcherHome;
+                project.getLogger().lifecycle("game java: {} (pzCore.javaHome: {})", launcherHome, home);
+                if (!samePath(launcherHome, home)) {
+                    project.getLogger()
+                            .lifecycle("hot reload: javaLauncher resolved to a different JetBrains"
+                                    + " Runtime than pzCore.javaHome - launching on the launcher JVM");
+                }
+            }
+        } else {
+            var jreJava = gameDir.resolve("jre64/bin/java.exe");
+            if (Files.isRegularFile(jreJava) && !task.getJavaLauncher().isPresent()) {
+                // No toolchain launcher (e.g. a root project without the java plugin): run on
+                // the game's bundled JRE. When the java plugin supplied a launcher, keep it -
+                // Gradle rejects an executable/launcher pair from different installs, and the
+                // project toolchain JVM runs the game fine.
+                task.setExecutable(jreJava.toString());
+            }
         }
         task.setWorkingDir(gameDir);
-        task.setClasspath(project.files(config.classpath().stream().map(gameDir::resolve).toList()));
+        task.setClasspath(
+                project.files(config.classpath().stream().map(gameDir::resolve).toList()));
         task.getMainClass().set(config.mainClass());
         var jvmArgs =
                 new ArrayList<>(mergeVmArgs(config.vmArgs(), pzCore.getJvmArgs().get()));
+        if (isJetBrainsRuntime(effectiveJavaHome)) {
+            // Enhanced class redefinition: faithful override hooks then reload live,
+            // including schema changes. The flag exists only on JetBrains Runtime.
+            jvmArgs.add("-XX:+AllowEnhancedClassRedefinition");
+            project.getLogger()
+                    .lifecycle("hot reload: JetBrains Runtime detected - enhanced class redefinition enabled");
+        } else if (javaHomeConfigured) {
+            project.getLogger()
+                    .lifecycle("hot reload: pzCore.javaHome is not a JetBrains Runtime - faithful override"
+                            + " hooks will not reload live (use a JetBrains Runtime home, e.g. an IDE jbr directory)");
+        }
         jvmArgs.add("-javaagent:" + agentJar.getAbsolutePath());
         jvmArgs.add("-Dpzcore.mods=" + modsArg);
         if (pzCore.getHotReload().get()) {
@@ -178,6 +233,30 @@ public final class RunSupport {
         }
         task.setJvmArgs(jvmArgs);
         task.setArgs(List.of("-cachedir=" + cacheDir.toAbsolutePath()));
+    }
+
+    private static boolean samePath(Path left, Path right) {
+        return left.toAbsolutePath()
+                .normalize()
+                .toString()
+                .equalsIgnoreCase(right.toAbsolutePath().normalize().toString());
+    }
+
+    /**
+     * Whether {@code javaHome} is a JetBrains Runtime, per its {@code release} file
+     * ({@code IMPLEMENTOR="JetBrains s.r.o."}). Only such JVMs accept
+     * {@code -XX:+AllowEnhancedClassRedefinition}.
+     */
+    static boolean isJetBrainsRuntime(@Nullable Path javaHome) {
+        if (javaHome == null) {
+            return false;
+        }
+        try {
+            var release = Files.readString(javaHome.resolve("release"));
+            return release.contains("JetBrains");
+        } catch (IOException | RuntimeException _) {
+            return false;
+        }
     }
 
     /** Starts the compile-on-save watcher thread, or returns {@code null} when unavailable. */

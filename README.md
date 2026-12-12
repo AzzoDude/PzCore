@@ -122,8 +122,9 @@ Rules and limits:
 - Constructors and static initializers are never hooked, in either style.
 - If a hook body throws, the failure is logged (bounded) and the original method runs —
   the same fail-open rule as legacy hooks. Catch your own exceptions for control flow.
-- Override hooks are transplanted bytecode, so they do not hot-reload; restart the game to
-  pick up changes (see [Hot reload](#hot-reload)).
+- Override hooks are transplanted bytecode. They hot-reload live only on JetBrains Runtime
+  with enhanced class redefinition enabled (see [Hot reload](#hot-reload)); elsewhere a
+  game restart applies changes.
 
 ### Convention hooks (legacy style)
 
@@ -191,8 +192,20 @@ dispatcher and loads mod classes in a fresh class loader. When the IDE recompile
 the dispatcher is repointed: new hook bodies, new fields and changed signatures run without
 restarting the game, and mod static state resets like a mod restart. Changes that alter the
 game-side call shape (new target method, new parameter list) still need a restart. A failed
-reload keeps the previous code running. Faithful override hooks are transplanted into the
-game class and cannot be repointed; they always need a restart.
+reload keeps the previous code running.
+
+Faithful override hooks have no dispatcher to repoint (their bodies are transplanted into
+the game class), so they reload by **retransplantation**: when a hook class changes, its
+target game classes are retransformed from the cached original game bytes with the fresh
+hook bytes. That requires a JVM with enhanced class redefinition — **JetBrains Runtime**
+(the JVM bundled with JetBrains IDEs) launched with
+`-XX:+AllowEnhancedClassRedefinition`. On JetBrains Runtime, body edits and structural edits
+(new helpers/fields) both reload live. On any other JVM, override hook changes are logged
+and need a game restart (legacy hooks still hot-reload there). The SDK enables this
+automatically when `pzCore.javaHome` (or `-PpzJavaHome`) points at a JetBrains Runtime: it
+launches the game on that JVM and passes the enhanced-redefinition flag. A debugger
+redefinition of a hook class (for example IntelliJ's _Reload Changed Classes_ over a JDWP
+attach) is picked up the same way.
 
 ## Safety limits
 
@@ -355,6 +368,7 @@ automatically before `prepareRunDir`, so the jar usually needs no explicit confi
 | `jvmArgs` | `ListProperty<String>` | empty | Extra VM args; `-Xmx`/`-Xms` replace launcher values. |
 | `width`, `height` | `Property<String>` | `1280`, `720` | Window size written to `options.ini` (`-PpzWidth`/`-PpzHeight`). |
 | `cacheDir` | `Property<File>` | `Zomboid/` under the project | Isolated `-cachedir`; dev runs never touch the real save folder. |
+| `javaHome` | `Property<String>` | unset (`-PpzJavaHome`) | JVM home for `runGame`. Point it at a JetBrains Runtime (e.g. an IDE `jbr` directory) to enable live reload of faithful override hooks; the SDK then adds `-XX:+AllowEnhancedClassRedefinition`. |
 
 Inside `mods {}`:
 

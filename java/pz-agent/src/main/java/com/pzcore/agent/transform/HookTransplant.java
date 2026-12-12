@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -62,7 +63,7 @@ final class HookTransplant {
 
     private final AgentLogger logger;
     private final Function<String, byte[]> classBytes;
-    private final Map<String, Optional<ClassModel>> models = new HashMap<>();
+    private final Map<String, Optional<ClassModel>> models = new ConcurrentHashMap<>();
 
     HookTransplant(AgentLogger logger, Function<String, byte[]> classBytes) {
         this.logger = logger;
@@ -212,18 +213,26 @@ final class HookTransplant {
         return null;
     }
 
+    /** Cached model lookup for game-class ancestors, whose bytes never change in a run. */
     private Optional<ClassModel> model(String internalName) {
-        return models.computeIfAbsent(internalName, name -> {
-            var bytes = classBytes.apply(name);
-            if (bytes == null) {
-                return Optional.empty();
-            }
-            try {
-                return Optional.of(CLASS_FILE.parse(bytes));
-            } catch (Throwable _) {
-                return Optional.empty();
-            }
-        });
+        return models.computeIfAbsent(internalName, this::freshModel);
+    }
+
+    /**
+     * Uncached model parse from the current provider bytes. Hook classes themselves are
+     * always read this way: hot reload replaces their bytes between applies, and a cached
+     * model would transplant the old body again.
+     */
+    private Optional<ClassModel> freshModel(String internalName) {
+        var bytes = classBytes.apply(internalName);
+        if (bytes == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(CLASS_FILE.parse(bytes));
+        } catch (Throwable _) {
+            return Optional.empty();
+        }
     }
 
     /** Superclass chain starting at {@code internalName} (inclusive), stopping when unknown. */
@@ -455,7 +464,10 @@ final class HookTransplant {
         private static HookPlan plan(
                 HookTransplant owner, MethodHook hook, int index, String targetClass, Collection<Group> allGroups) {
             var hookClass = hook.hookClass();
-            var model = owner.model(hookClass);
+            // Always parse the hook class fresh (hot reload may have replaced its bytes);
+            // refresh the cached entry so hierarchy walks see the same model.
+            var model = owner.freshModel(hookClass);
+            model.ifPresent(parsed -> owner.models.put(hookClass, model));
             if (model.isEmpty()) {
                 owner.logger.log("hook class bytes unavailable for " + hookClass);
                 return null;
