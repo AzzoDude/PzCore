@@ -3,6 +3,8 @@ package com.pzcore.sdk.gradle;
 import java.io.File;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
@@ -18,6 +20,10 @@ import org.gradle.api.tasks.compile.JavaCompile;
  * tasks driven by the {@code pzCore} extension (aliased as {@code pzGame}).
  */
 public class PzSdkPlugin implements Plugin<Project> {
+    // runGame keeps its watcher here rather than in task extra properties: accessing
+    // Task.getExtensions() during execution is deprecated and an error on Gradle 10.
+    private static final Map<Task, RunSupport.Watcher> WATCHERS = new ConcurrentHashMap<>();
+
     @Override
     public void apply(Project project) {
         var extension = project.getExtensions().create("pzSdk", PzSdkExtension.class);
@@ -107,20 +113,26 @@ public class PzSdkPlugin implements Plugin<Project> {
                 var stubJar = extension.getOutputJar().get().getAsFile().toPath();
                 var watcher = RunSupport.startWatcher(project, pzCore, stubJar);
                 if (watcher != null) {
-                    exec.getExtensions().getExtraProperties().set("pzWatcher", watcher);
+                    WATCHERS.put(t, watcher);
                 }
             });
             task.doLast(t -> {
-                var extra = t.getExtensions().getExtraProperties();
-                if (extra.has("pzWatcher")) {
-                    try {
-                        ((AutoCloseable) extra.get("pzWatcher")).close();
-                    } catch (Exception _) {
-                        // Watcher thread is a daemon; nothing to clean up on failure.
-                    }
+                var watcher = WATCHERS.remove(t);
+                if (watcher != null) {
+                    watcher.close();
                 }
             });
         });
+
+        // A failed runGame skips its doLast, so a finalizer stops the watcher thread too.
+        var stopWatcher = project.getTasks().register("stopRunGameWatcher", task -> {
+            task.setDescription("Stops the PzCore hot-reload watcher if runGame did not finish cleanly.");
+            task.doLast(t -> {
+                WATCHERS.values().forEach(RunSupport.Watcher::close);
+                WATCHERS.clear();
+            });
+        });
+        runGame.configure(task -> task.finalizedBy(stopWatcher));
 
         // A modProject/sibling jar must be built before prepareRunDir installs it. Wait for
         // the java plugin so the dependency also works when the sibling is configured later.

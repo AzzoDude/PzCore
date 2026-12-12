@@ -92,6 +92,11 @@ public final class HotReload {
     public static void registerAll(List<MethodHook> hooks, ClassLoader loader) {
         var pending = new ArrayList<MethodHook>();
         for (var hook : hooks) {
+            // Override hooks are transplanted into the game class; there is no dispatcher
+            // call to retarget, so they reload only on game restart.
+            if (hook.isOverride()) {
+                continue;
+            }
             if (DISPATCHERS.containsKey(key(hook))) {
                 continue;
             }

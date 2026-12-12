@@ -19,7 +19,10 @@ import java.util.function.Supplier;
  *
  * <p>Instance hooks name their target class in the first parameter; static hooks are matched
  * against the {@link GameApiIndex} and must resolve to exactly one {@code zombie/} method.
- * Unresolvable candidates become {@link Resolution.Skipped} with a human-readable reason.
+ * Override hooks name the same method as the hook; the target is the class in the hook's
+ * superclass chain that declares it. Methods with no such declaration are helpers, not hooks,
+ * and are skipped silently. Unresolvable candidates become {@link Resolution.Skipped} with a
+ * human-readable reason.
  */
 final class HookResolver {
     private static final String THROWABLE_DESCRIPTOR = "Ljava/lang/Throwable;";
@@ -38,10 +41,16 @@ final class HookResolver {
         record Resolved(String targetClass, MethodHook hook) implements Resolution {}
 
         record Skipped(String reason) implements Resolution {}
+
+        /** Not a hook at all (an override-style helper method): no diagnostic, no registration. */
+        record Ignored() implements Resolution {}
     }
 
     Resolution resolve(HookDiscovery.Candidate candidate) {
         var signature = MethodSignature.parse(candidate.hookDescriptor());
+        if (candidate.style() == com.pzcore.agent.hooks.MethodHook.Style.OVERRIDE) {
+            return resolveOverride(candidate, signature);
+        }
         var targetMethods = targetMethods(candidate.phase(), candidate.remainder());
         var firstParameter = signature.firstParameterType();
         if (firstParameter.isPresent()
@@ -50,6 +59,77 @@ final class HookResolver {
             return resolveInstance(candidate, signature, targetMethods, firstParameter.get());
         }
         return resolveStatic(candidate, signature, targetMethods);
+    }
+
+    /**
+     * Binds an override candidate to the declaring supertype method. A candidate with no
+     * declared counterpart is a helper method (transplanted later when referenced), so it is
+     * skipped without a diagnostic; a declared counterpart that cannot be hooked is reported.
+     */
+    private Resolution resolveOverride(HookDiscovery.Candidate candidate, MethodSignature signature) {
+        var directSuperclass = candidate.superclass();
+        var match = declaringMethod(directSuperclass, candidate.hookMethod(), signature.params());
+        if (match == null) {
+            return new Resolution.Ignored();
+        }
+        var method = match.method();
+        var flags = method.flags();
+        var label = match.className() + "#" + candidate.hookMethod() + signature.params();
+        if (flags.has(AccessFlag.PRIVATE)) {
+            return new Resolution.Skipped(
+                    label + " is private and cannot be overridden - use a legacy onEnter/onExit hook");
+        }
+        if (flags.has(AccessFlag.FINAL)) {
+            return new Resolution.Skipped(
+                    label + " is final and cannot be overridden - use a legacy onEnter/onExit hook");
+        }
+        if (flags.has(AccessFlag.ABSTRACT)) {
+            return new Resolution.Skipped(label + " is abstract in the game class - use a legacy onEnter/onExit hook");
+        }
+        if (candidate.hookStatic() != flags.has(AccessFlag.STATIC)) {
+            return new Resolution.Skipped(label + " static mismatch with the hook declaration");
+        }
+        var targetDescriptor = method.methodType().stringValue();
+        if (!signature
+                        .returnType()
+                        .equals(MethodSignature.parse(targetDescriptor).returnType())
+                && (signature.returnType().length() == 1
+                        || MethodSignature.parse(targetDescriptor).returnType().length() == 1)) {
+            return new Resolution.Skipped(label + " return type does not match the hook declaration");
+        }
+        return new Resolution.Resolved(
+                match.className(),
+                candidate.hook(
+                        List.of(candidate.hookMethod()),
+                        signature.params(),
+                        targetDescriptor,
+                        flags.has(AccessFlag.STATIC)));
+    }
+
+    private record DeclaringMethod(String className, MethodModel method) {}
+
+    /** The first declaration of {@code name(params)} walking up from {@code start}, or null. */
+    private DeclaringMethod declaringMethod(String start, String name, String params) {
+        var current = start;
+        var seen = new HashSet<String>();
+        while (current != null && seen.add(current)) {
+            var model = loadModel(current);
+            if (model.isEmpty()) {
+                return null;
+            }
+            for (var method : model.get().methods()) {
+                if (method.methodName().stringValue().equals(name)
+                        && MethodSignature.paramsOf(method.methodType().stringValue())
+                                .equals(params)) {
+                    return new DeclaringMethod(current, method);
+                }
+            }
+            current = model.get()
+                    .superclass()
+                    .map(entry -> entry.asInternalName())
+                    .orElse(null);
+        }
+        return null;
     }
 
     private Resolution resolveInstance(

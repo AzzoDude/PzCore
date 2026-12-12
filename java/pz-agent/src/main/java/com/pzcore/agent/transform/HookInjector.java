@@ -28,6 +28,10 @@ import java.util.function.Consumer;
  * original body (a cancelling hook returns a default value instead), exit hooks run before
  * every return, and thrown-exit hooks run from a catch-all handler. Every hook call is
  * guarded so a failing hook never breaks the game method.
+ *
+ * <p>Faithful override hooks are handled separately by {@link HookTransplant} afterwards:
+ * their bodies are transplanted into the game class, so legacy hooks on the same method end
+ * up inside the renamed original body.
  */
 public final class HookInjector {
     private static final ClassFile CLASS_FILE = ClassFile.of();
@@ -37,13 +41,33 @@ public final class HookInjector {
     private static final String THROWABLE_DESCRIPTOR = "Ljava/lang/Throwable;";
 
     private final AgentLogger logger;
+    private final HookTransplant transplant;
 
     public HookInjector(AgentLogger logger) {
+        this(logger, HookTransplant::systemClassBytes);
+    }
+
+    /** @param hookBytes resolves a hook class's internal name to its class bytes, or null. */
+    public HookInjector(AgentLogger logger, java.util.function.Function<String, byte[]> hookBytes) {
         this.logger = Objects.requireNonNull(logger);
+        this.transplant = new HookTransplant(logger, Objects.requireNonNull(hookBytes));
     }
 
     /** Returns the transformed class bytes, or {@code null} when no method changed. */
     byte[] inject(String className, byte[] bytes, List<MethodHook> hooks) {
+        var legacy = hooks.stream().filter(hook -> !hook.isOverride()).toList();
+        var overrides = hooks.stream().filter(MethodHook::isOverride).toList();
+        byte[] result = legacy.isEmpty() ? null : injectLegacy(className, bytes, legacy);
+        if (!overrides.isEmpty()) {
+            var transformed = transplant.apply(className, result != null ? result : bytes, overrides);
+            if (transformed != null) {
+                result = transformed;
+            }
+        }
+        return result;
+    }
+
+    private byte[] injectLegacy(String className, byte[] bytes, List<MethodHook> hooks) {
         var model = CLASS_FILE.parse(bytes);
         var prepared = new ArrayList<PreparedHook>(hooks.size());
         for (var hook : hooks) {

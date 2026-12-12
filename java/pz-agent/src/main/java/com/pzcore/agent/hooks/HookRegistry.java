@@ -45,7 +45,9 @@ public final class HookRegistry {
         hooks.stream()
                 .sorted(ORDER)
                 .forEach(hook -> unique.putIfAbsent(
-                        hook.hookClass() + "#" + hook.hookMethod() + hook.hookDescriptor() + hook.phase(), hook));
+                        hook.hookClass() + "#" + hook.hookMethod() + hook.hookDescriptor() + hook.phase()
+                                + hook.style(),
+                        hook));
         return List.copyOf(unique.values());
     }
 }

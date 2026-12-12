@@ -16,8 +16,11 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 
@@ -101,7 +104,7 @@ public final class PzCoreAgent {
             return;
         }
         var mods = ModLoader.load(modsDirs(), () -> GameApiIndex.load(LOG), LOG);
-        var injector = new HookInjector(LOG);
+        var injector = new HookInjector(LOG, hookBytes(mods.jars()));
         var transformer = new PzCoreTransformer(mods.registry(), injector, new TransformStats(), LOG, self -> {
             try {
                 inst.removeTransformer(self);
@@ -186,10 +189,54 @@ public final class PzCoreAgent {
         }
     }
 
+    /**
+     * Resolves hook class bytes for override transplants: mod jars first (they are not yet
+     * appended when the transformer is registered), then the system class loader (game jar
+     * and already-appended mod jars). Results are cached per class; transforms run once per
+     * target class.
+     */
+    private static Function<String, byte[]> hookBytes(List<Path> jars) {
+        var cache = new ConcurrentHashMap<String, Optional<byte[]>>();
+        return internalName -> cache.computeIfAbsent(internalName, name -> {
+                    var entry = name + ".class";
+                    for (var jar : jars) {
+                        try (var file = new JarFile(jar.toFile())) {
+                            var zipEntry = file.getEntry(entry);
+                            if (zipEntry == null) {
+                                continue;
+                            }
+                            try (var in = file.getInputStream(zipEntry)) {
+                                var bytes = in.readNBytes((1 << 20) + 1);
+                                if (bytes.length <= (1 << 20)) {
+                                    return Optional.of(bytes);
+                                }
+                            }
+                        } catch (Throwable _) {
+                            // Try the next jar / the system class loader.
+                        }
+                    }
+                    try (var in = ClassLoader.getSystemResourceAsStream(entry)) {
+                        if (in != null) {
+                            var bytes = in.readNBytes((1 << 20) + 1);
+                            if (bytes.length <= (1 << 20)) {
+                                return Optional.of(bytes);
+                            }
+                        }
+                    } catch (Throwable _) {
+                        // Unavailable: the transplant logs and skips the hook.
+                    }
+                    return Optional.empty();
+                })
+                .orElse(null);
+    }
+
     /** Instance patches run only through the hot-reload dispatcher; say so in direct mode. */
     private static void warnInstanceHooks(com.pzcore.agent.hooks.HookRegistry registry) {
         for (var hooks : registry.all().values()) {
             for (var hook : hooks) {
+                if (hook.isOverride()) {
+                    continue;
+                }
                 try {
                     var owner = Class.forName(
                             hook.hookClass().replace('/', '.'), false, PzCoreAgent.class.getClassLoader());

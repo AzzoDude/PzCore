@@ -5,21 +5,33 @@ import com.pzcore.agent.method.MethodSignature;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.reflect.AccessFlag;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipFile;
 
 /**
- * Scans one mod jar and extracts hook candidates: public methods named
- * {@code onEnter*}/{@code onExit*} (bare {@code onEnter}/{@code onExit} target the lifecycle
- * methods of the same name). Static methods run anywhere; instance methods run through the
- * hot-reload dispatcher, which binds one instance per hook class (public no-arg constructor
- * required). Anything rejected here is reported as a
- * {@link LoadedMods.Skipped} diagnostic, not logged.
+ * Scans one mod jar and extracts hook candidates in two styles:
+ *
+ * <ul>
+ *   <li>legacy: public methods named {@code onEnter*}/{@code onExit*} (bare
+ *       {@code onEnter}/{@code onExit} target the lifecycle methods of the same name). Static
+ *       methods run anywhere; instance methods run through the hot-reload dispatcher, which
+ *       binds one instance per hook class (public no-arg constructor required).
+ *   <li>faithful override: a public class whose direct superclass is a {@code zombie/} class;
+ *       every non-synthetic method is a candidate and binds to the same-named, same-descriptor
+ *       supertype method in {@link HookResolver}, whether or not it turns out to be a helper
+ *       method (unmatched methods are transplanted as helpers, not hooks).
+ * </ul>
+ *
+ * Anything rejected here is reported as a {@link LoadedMods.Skipped} diagnostic, not logged.
  */
 final class HookDiscovery {
     private static final ClassFile CLASS_FILE = ClassFile.of();
@@ -29,6 +41,7 @@ final class HookDiscovery {
     private static final String CLASS_SUFFIX = ".class";
     private static final byte[] ON_ENTER = "onEnter".getBytes(StandardCharsets.UTF_8);
     private static final byte[] ON_EXIT = "onExit".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] ZOMBIE = "zombie/".getBytes(StandardCharsets.UTF_8);
 
     private HookDiscovery() {}
 
@@ -40,7 +53,10 @@ final class HookDiscovery {
             String hookDescriptor,
             MethodHook.Phase phase,
             String remainder,
-            int order) {
+            int order,
+            MethodHook.Style style,
+            String superclass,
+            boolean hookStatic) {
         /** This candidate bound to a resolved target. */
         MethodHook hook(
                 List<String> targetMethods, String targetParams, String targetDescriptor, boolean targetStatic) {
@@ -53,7 +69,8 @@ final class HookDiscovery {
                     targetDescriptor,
                     targetStatic,
                     phase,
-                    order);
+                    order,
+                    style);
         }
     }
 
@@ -115,7 +132,7 @@ final class HookDiscovery {
                     skip(skipped, jar, hookClass, "", "", "class too large");
                     continue;
                 }
-                if (!mightDeclareHook(bytes)) {
+                if (!mightDeclareHook(bytes) && !name.startsWith("zombie/") && !contains(bytes, ZOMBIE)) {
                     continue;
                 }
                 discoverClass(jar, hookClass, bytes, candidates, skipped);
@@ -137,13 +154,30 @@ final class HookDiscovery {
         }
         var publicClass = model.flags().has(AccessFlag.PUBLIC);
         var order = order(model);
+        var superclass = model.superclass().map(entry -> entry.asInternalName()).orElse("");
+        var faithful = superclass.startsWith("zombie/") && !model.flags().has(AccessFlag.INTERFACE);
+        var initializedFields = faithful ? initializedOwnFields(model) : Set.<String>of();
         for (var method : model.methods()) {
             var methodName = method.methodName().stringValue();
+            var descriptor = method.methodType().stringValue();
+            if (faithful && isOverrideCandidate(method)) {
+                discoverOverride(
+                        jar,
+                        hookClass,
+                        methodName,
+                        descriptor,
+                        superclass,
+                        order,
+                        publicClass,
+                        initializedFields,
+                        method.flags().has(AccessFlag.STATIC),
+                        candidates,
+                        skipped);
+            }
             var hookName = parseHookName(methodName);
             if (hookName == null) {
                 continue;
             }
-            var descriptor = method.methodType().stringValue();
             if (!publicClass) {
                 skip(skipped, jar, hookClass, methodName, descriptor, "hook class must be public");
                 continue;
@@ -159,8 +193,105 @@ final class HookDiscovery {
                 continue;
             }
             candidates.add(new Candidate(
-                    jar, hookClass, methodName, descriptor, hookName.phase(), hookName.remainder(), order));
+                    jar,
+                    hookClass,
+                    methodName,
+                    descriptor,
+                    hookName.phase(),
+                    hookName.remainder(),
+                    order,
+                    MethodHook.Style.LEGACY,
+                    "",
+                    method.flags().has(AccessFlag.STATIC)));
         }
+    }
+
+    private static void discoverOverride(
+            Path jar,
+            String hookClass,
+            String methodName,
+            String descriptor,
+            String superclass,
+            int order,
+            boolean publicClass,
+            Set<String> initializedFields,
+            boolean hookStatic,
+            List<Candidate> candidates,
+            List<LoadedMods.Skipped> skipped) {
+        if (!publicClass) {
+            skip(skipped, jar, hookClass, methodName, descriptor, "hook class must be public");
+            return;
+        }
+        if (!initializedFields.isEmpty()) {
+            skip(
+                    skipped,
+                    jar,
+                    hookClass,
+                    methodName,
+                    descriptor,
+                    "field " + initializedFields.iterator().next()
+                            + " has an initializer; override hooks cannot run hook constructors"
+                            + " - move the assignment into the hook body");
+            return;
+        }
+        candidates.add(new Candidate(
+                jar,
+                hookClass,
+                methodName,
+                descriptor,
+                MethodHook.Phase.AROUND,
+                methodName,
+                order,
+                MethodHook.Style.OVERRIDE,
+                superclass,
+                hookStatic));
+    }
+
+    /** Override candidates: real (non-synthetic, non-bridge) methods other than constructors. */
+    private static boolean isOverrideCandidate(java.lang.classfile.MethodModel method) {
+        var name = method.methodName().stringValue();
+        if (name.startsWith("<")) {
+            return false;
+        }
+        var flags = method.flags();
+        return !flags.has(AccessFlag.SYNTHETIC) && !flags.has(AccessFlag.BRIDGE);
+    }
+
+    /**
+     * Own instance fields assigned from a constructor. Override bodies are transplanted into
+     * the game class, so hook constructors never run and such initializers would silently not
+     * happen — discovery rejects the class's override candidates instead.
+     */
+    private static Set<String> initializedOwnFields(ClassModel model) {
+        var hookClass = model.thisClass().asInternalName();
+        var own = new HashSet<String>();
+        for (var field : model.fields()) {
+            if (!field.flags().has(AccessFlag.STATIC)) {
+                own.add(field.fieldName().stringValue());
+            }
+        }
+        if (own.isEmpty()) {
+            return Set.of();
+        }
+        var initialized = new HashSet<String>();
+        for (var method : model.methods()) {
+            if (!method.methodName().stringValue().equals("<init>")) {
+                continue;
+            }
+            var code = method.findAttribute(Attributes.code());
+            if (code.isEmpty()) {
+                continue;
+            }
+            for (var element : code.get().elementStream().toList()) {
+                if (element instanceof FieldInstruction instruction
+                        && instruction.opcode() == Opcode.PUTFIELD
+                        && instruction.owner().asInternalName().equals(hookClass)
+                        && own.contains(instruction.name().stringValue())) {
+                    initialized.add(instruction.name().stringValue());
+                }
+            }
+        }
+        return initialized;
     }
 
     private static int order(ClassModel model) {
@@ -196,6 +327,15 @@ final class HookDiscovery {
                 continue;
             }
             if (matchesAt(bytes, i, ON_ENTER) || matchesAt(bytes, i, ON_EXIT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean contains(byte[] bytes, byte[] needle) {
+        for (var i = 0; i + needle.length <= bytes.length; i++) {
+            if (matchesAt(bytes, i, needle)) {
                 return true;
             }
         }

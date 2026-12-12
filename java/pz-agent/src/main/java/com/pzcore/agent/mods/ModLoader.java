@@ -85,6 +85,7 @@ public final class ModLoader {
                                 candidate.hookMethod(),
                                 candidate.hookDescriptor(),
                                 skip.reason()));
+                    case HookResolver.Resolution.Ignored ignored -> {}
                 }
             }
             if (resolved > 0) {

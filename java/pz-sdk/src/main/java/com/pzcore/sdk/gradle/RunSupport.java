@@ -70,13 +70,20 @@ public final class RunSupport {
         var cacheDir = pzCore.getCacheDir().get().toPath();
         try {
             Files.createDirectories(cacheDir);
-            var options = new ArrayList<String>();
-            options.add("version=8");
+            // Preserve the options the game previously saved in this cache (in-game
+            // toggles, EULA acceptance via termsOfServiceVersion, ...); only the keys
+            // managed here are overwritten. Rewriting from scratch every run reset
+            // every saved setting and re-prompted the EULA on each launch.
+            var optionsPath = cacheDir.resolve("options.ini");
+            var options = Files.isRegularFile(optionsPath)
+                    ? new ArrayList<>(Files.readAllLines(optionsPath))
+                    : new ArrayList<String>();
+            setOption(options, "version", "8");
             setOption(options, "fullScreen", "false");
             setOption(options, "borderless", "false");
             setOption(options, "width", pzCore.getWidth().get());
             setOption(options, "height", pzCore.getHeight().get());
-            Files.writeString(cacheDir.resolve("options.ini"), String.join("\n", options) + "\n");
+            Files.writeString(optionsPath, String.join("\n", options) + "\n");
 
             var modsDir = cacheDir.resolve("mods");
             Files.createDirectories(modsDir);
@@ -160,8 +167,7 @@ public final class RunSupport {
             task.setExecutable(jreJava.toString());
         }
         task.setWorkingDir(gameDir);
-        task.setClasspath(task.getProject()
-                .files(config.classpath().stream().map(gameDir::resolve).toList()));
+        task.setClasspath(project.files(config.classpath().stream().map(gameDir::resolve).toList()));
         task.getMainClass().set(config.mainClass());
         var jvmArgs =
                 new ArrayList<>(mergeVmArgs(config.vmArgs(), pzCore.getJvmArgs().get()));

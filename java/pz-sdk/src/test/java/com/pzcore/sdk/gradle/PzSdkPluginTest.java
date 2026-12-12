@@ -169,6 +169,33 @@ class PzSdkPluginTest {
     }
 
     @Test
+    void preparePreservesExistingOptionsIni() throws IOException {
+        var project = newProject();
+        var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");
+        var cache = temp.resolve("cache");
+        pzCore.getGameDir().set(fakeGameDir().toString());
+        pzCore.getCacheDir().set(cache.toFile());
+        pzCore.getWidth().set("1920");
+        pzCore.getHeight().set("1080");
+        Files.createDirectories(cache);
+        Files.writeString(
+                cache.resolve("options.ini"),
+                "version=8\ntermsOfServiceVersion=1\ntoggleToSprint=true\nfullScreen=true\nwidth=800\nheight=600\n");
+
+        RunSupport.prepare(project, pzCore);
+
+        var options = Files.readString(cache.resolve("options.ini"));
+        // Saved in-game state survives: EULA acceptance and toggles are not wiped.
+        assertTrue(options.contains("termsOfServiceVersion=1"));
+        assertTrue(options.contains("toggleToSprint=true"));
+        // Keys managed by the plugin still win over the saved file.
+        assertTrue(options.contains("fullScreen=false"));
+        assertTrue(options.contains("width=1920"));
+        assertTrue(options.contains("height=1080"));
+        assertFalse(options.contains("width=800"));
+    }
+
+    @Test
     void duplicateModIdsKeepFirstEntry() throws IOException {
         var project = newProject();
         var pzCore = (PzCoreExtension) project.getExtensions().getByName("pzCore");

@@ -38,12 +38,16 @@ Around the agent, the project provides the rest of the modding toolchain:
    fails, that piece is disabled and the game still starts.
 2. **Discovery.** Mod jars are collected recursively from the official mod store
    `~/Zomboid/mods` (including the Workshop layout `<ModID>/<version>/media/java/*.jar`).
-   Hook methods are found by convention: `public static onEnter<Method>` and
-   `onExit<Method>`. No annotations, manifests, or target strings are needed.
-3. **Resolution.** The first parameter that is a game class is the instance receiver;
-   otherwise the target must be a unique static method found in a one-time index of the game
-   jar (`GameApiIndex`). The hook descriptor picks the kind: `boolean` enter = cancelling
-   hook, non-void exit = return override, trailing `Throwable` = observe the exception.
+   Hooks come in two styles: faithful override hooks (a class extending a `zombie.*` class,
+   overriding its methods 1:1 — see [Faithful override hooks](#faithful-override-hooks)) and
+   the convention style (`public static onEnter<Method>` / `onExit<Method>`). No annotations,
+   manifests, or target strings are needed in either style.
+3. **Resolution.** Override hooks bind to the same-named, same-descriptor method declared in
+   the hook class's superclass chain. For the convention style, the first parameter that is a
+   game class is the instance receiver; otherwise the target must be a unique static method
+   found in a one-time index of the game jar (`GameApiIndex`). The hook descriptor picks the
+   kind: `boolean` enter = cancelling hook, non-void exit = return override, trailing
+   `Throwable` = observe the exception.
 4. **Injection.** When a targeted game class is loaded, the transformer parses it and injects
    a guarded call to the hook using `java.lang.classfile`, the JDK's own bytecode API. There
    is no ByteBuddy, ASM, or relocation step, and the agent has no runtime dependencies
@@ -67,6 +71,61 @@ invalid signature, and can require signatures with `-Dpzcore.mods.requireSigned=
 The agent scans jars in the official Project Zomboid mod store `~/Zomboid/mods` recursively
 (`<ModID>/<version>/media/java/*.jar`), then binds hook methods by name. Mods do not declare
 targets, annotations, or manifest entries.
+
+### Faithful override hooks
+
+Write the hook as if editing the Project Zomboid source: same package as the game class,
+`extends` the real class, and override the exact method 1:1 (same name, parameters, return
+type, and `throws`). `this` is the real game instance, so inherited fields and protected or
+package-private members are used directly. `super.<method>(...)` calls the original game
+method wherever you put it; never calling it replaces the method entirely, and `return x;`
+is the game's return value.
+
+```java
+package zombie.gameStates;
+
+import zombie.ui.TextManager;
+import zombie.ui.UIFont;
+
+public final class MainScreenStateHooks extends MainScreenState {
+
+    @Override
+    public void renderBackground() {
+        // before the original PZ body
+        TextManager.instance.DrawString(UIFont.Medium, 0.0, 0.0, "Hello from PzCore!", 1.0, 1.0, 1.0, 1.0);
+
+        super.renderBackground(); // the original PZ method
+
+        // after the original PZ body
+    }
+}
+```
+
+Rules and limits:
+
+- The target is the method declared in the superclass chain with the same name and
+  parameters. `private`, `final`, and `abstract` target methods cannot be overridden (the
+  compiler already rejects them against the stubs) — use a legacy hook for those.
+- `final` game classes cannot be extended at all; use a legacy hook there too.
+- Static methods are hidden, not overridden (`@Override` is not allowed on statics). Call
+  the original via the real class name, e.g. `MainScreenState.statik(...)`; the agent
+  rewrites it to the original method.
+- Your own instance helper methods and instance fields are transplanted too (fields become
+  synthetic fields on the game instance), but field *initializers* are rejected: hook
+  constructors never run. Move initialization into the hook body.
+- Lambdas and method references to the hook class, `instanceof`/casts of `this` to the hook
+  class, and extra interfaces on the hook class are not supported yet and are reported as
+  skips instead of failing at runtime.
+- Multiple mods overriding the same method chain through `super`, outermost first.
+  `public static final int ORDER` on the hook class sets the chain position (lower runs
+  first), like a subclass order.
+- Constructors and static initializers are never hooked, in either style.
+- If a hook body throws, the failure is logged (bounded) and the original method runs —
+  the same fail-open rule as legacy hooks. Catch your own exceptions for control flow.
+- Override hooks are transplanted bytecode, so they do not hot-reload; restart the game to
+  pick up changes (see [Hot reload](#hot-reload)).
+
+### Convention hooks (legacy style)
 
 ```java
 public static void onExitRenderBackground(MainScreenState self) {
@@ -127,12 +186,13 @@ where PzCore is installed automatically).
 
 ## Hot reload
 
-With `-Dpzcore.hotReload=<classes dir>` the agent routes every hook through a generated
+With `-Dpzcore.hotReload=<classes dir>` the agent routes every legacy hook through a generated
 dispatcher and loads mod classes in a fresh class loader. When the IDE recompiles a class,
 the dispatcher is repointed: new hook bodies, new fields and changed signatures run without
 restarting the game, and mod static state resets like a mod restart. Changes that alter the
 game-side call shape (new target method, new parameter list) still need a restart. A failed
-reload keeps the previous code running.
+reload keeps the previous code running. Faithful override hooks are transplanted into the
+game class and cannot be repointed; they always need a restart.
 
 ## Safety limits
 
@@ -154,7 +214,7 @@ APIs differ:
 
 | | PzCore | ZombieBuddy |
 | --- | --- | --- |
-| Declaring a hook | convention: `onEnterX` / `onExitX` method names | `@Patch(className, methodName)` annotations |
+| Declaring a hook | override a `zombie.*` class 1:1 (`super` = original), or convention: `onEnterX` / `onExitX` method names | `@Patch(className, methodName)` annotations |
 | Bytecode engine | `java.lang.classfile` (JDK) | [ByteBuddy](https://bytebuddy.net/) |
 | Loading mod jars | scans `~/Zomboid/mods` | `mod.info`: `require=\ZombieBuddy`, `javaJarFile`, `javaPkgName` |
 | Hook bindings | parameters mirror the target; receiver first, `Throwable` / result last | `@Patch.This`, `Argument`, `Return`, `Thrown`, `Field`, `Local`, `VarHandle`, `SuperCall` |
@@ -199,6 +259,21 @@ public final class MyHooks {
     }
 
     public static void onExitRenderBackground(MainScreenState self) {
+        System.out.println("main menu rendered");
+    }
+}
+```
+
+The same hook the faithful way — no `self`, no name convention; `super` is the original:
+
+```java
+package zombie.gameStates;
+
+public final class MyHooks extends MainScreenState {
+    @Override
+    public void renderBackground() {
+        System.out.println("rendering the main menu");
+        super.renderBackground();
         System.out.println("main menu rendered");
     }
 }
