@@ -93,6 +93,21 @@ class FaithfulHookInjectorTest {
     }
 
     @Test
+    void staticStateAndHelperAreTransplanted() throws Exception {
+        var type = load(overrideHook("com/pzcore/fixture/StaticHooks", "render", "()V", "()", "()V", false, 0));
+
+        var first = type.getConstructor().newInstance();
+        type.getMethod("render").invoke(first);
+        // bump() starts from the initializer value 40 -> 41, plus the original's +1.
+        assertEquals(42, type.getField("calls").getInt(first));
+
+        var second = type.getConstructor().newInstance();
+        type.getMethod("render").invoke(second);
+        // Static state is shared across instances (and lives in the game class now).
+        assertEquals(43, type.getField("calls").getInt(second));
+    }
+
+    @Test
     void explodingHookFailsOpenToOriginal() throws Exception {
         var type = load(overrideHook("com/pzcore/fixture/ExplodingHooks", "render", "()V", "()", "()V", false, 0));
         var instance = type.getConstructor().newInstance();

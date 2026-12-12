@@ -179,7 +179,10 @@ public final class RunSupport {
             try {
                 var launcher = task.getJavaLauncher().getOrNull();
                 if (launcher != null) {
-                    launcherHome = launcher.getMetadata().getInstallationPath().getAsFile().toPath();
+                    launcherHome = launcher.getMetadata()
+                            .getInstallationPath()
+                            .getAsFile()
+                            .toPath();
                 }
             } catch (RuntimeException _) {
                 launcherHome = null;

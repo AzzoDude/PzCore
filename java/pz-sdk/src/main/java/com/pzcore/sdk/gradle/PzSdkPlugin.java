@@ -111,11 +111,10 @@ public class PzSdkPlugin implements Plugin<Project> {
             var configuredHome = pzCore.getJavaHome().getOrNull();
             if (configuredHome != null && !configuredHome.isBlank()) {
                 var toolchains = project.getExtensions().getByType(JavaToolchainService.class);
-                task.getJavaLauncher()
-                        .set(toolchains.launcherFor(spec -> {
-                            spec.getLanguageVersion().set(JavaLanguageVersion.of(25));
-                            spec.getVendor().set(JvmVendorSpec.JETBRAINS);
-                        }));
+                task.getJavaLauncher().set(toolchains.launcherFor(spec -> {
+                    spec.getLanguageVersion().set(JavaLanguageVersion.of(25));
+                    spec.getVendor().set(JvmVendorSpec.JETBRAINS);
+                }));
             }
             task.dependsOn(prepareRunDir);
             dependOnJarIfPresent(project, task);

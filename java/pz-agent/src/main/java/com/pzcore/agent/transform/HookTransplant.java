@@ -11,6 +11,7 @@ import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.TypeKind;
@@ -18,6 +19,7 @@ import java.lang.classfile.constantpool.ConstantPoolBuilder;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -138,18 +140,31 @@ final class HookTransplant {
                 .collect(Collectors.toSet());
         var ctx = new RewriteContext(className, classDesc, surviving, groupByNameParams(surviving));
         var copiedHelpers = new HashSet<String>();
+        var distinctPlans = plansIn(surviving);
         var transform = ClassTransform.dropping(el -> el instanceof MethodModel mm
                         && drop.contains(
                                 mm.methodName().stringValue() + mm.methodType().stringValue()))
+                .andThen(ClassTransform.transformingMethodBodies(
+                        method -> method.methodName().stringValue().equals("<clinit>"),
+                        clinitMerge(distinctPlans, ctx)))
                 .andThen(ClassTransform.endHandler(builder -> {
                     var cp = builder.constantPool();
-                    for (var plan : plansIn(surviving)) {
+                    for (var plan : distinctPlans) {
                         for (var field : plan.ownFields.entrySet()) {
                             builder.withField(
                                     cp.utf8Entry(field.getValue()),
                                     cp.utf8Entry(field.getKey().descriptor()),
                                     AccessFlag.PRIVATE.mask() | AccessFlag.SYNTHETIC.mask());
                         }
+                        for (var field : plan.ownStaticFields.entrySet()) {
+                            builder.withField(
+                                    cp.utf8Entry(field.getValue()),
+                                    cp.utf8Entry(field.getKey().descriptor()),
+                                    AccessFlag.PRIVATE.mask() | AccessFlag.STATIC.mask() | AccessFlag.SYNTHETIC.mask());
+                        }
+                    }
+                    if (!hasClinit(model)) {
+                        addClinit(builder, distinctPlans, ctx);
                     }
                     for (var group : surviving) {
                         copyMethod(
@@ -382,6 +397,107 @@ final class HookTransplant {
             var rewriter = new Rewriter(plan, ctx, null, null, null);
             copyWith(builder, helper, plan.helperName(helper), flags, rewriter);
         }
+        // Own static helpers are transplanted too: in hot-reload mode the hook class is not
+        // on the system classpath, so a verbatim invokestatic to it would fail to link.
+        for (var helper : plan.staticHelpers) {
+            var flags = ((helper.flags().flagsMask()
+                            & ~AccessFlag.ABSTRACT.mask()
+                            & ~AccessFlag.NATIVE.mask()
+                            & ~AccessFlag.FINAL.mask())
+                    | AccessFlag.SYNTHETIC.mask());
+            var rewriter = new Rewriter(plan, ctx, null, null, null);
+            copyWith(builder, helper, plan.staticHelperName(helper), flags, rewriter);
+        }
+    }
+
+    private static boolean hasClinit(ClassModel model) {
+        for (var method : model.methods()) {
+            if (method.methodName().stringValue().equals("<clinit>")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyClinit(List<HookPlan> plans) {
+        for (var plan : plans) {
+            if (plan.clinit != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Adds a game-class {@code <clinit>} carrying the hook clinits when the game has none. */
+    private void addClinit(ClassBuilder builder, List<HookPlan> plans, RewriteContext ctx) {
+        if (!anyClinit(plans)) {
+            return;
+        }
+        builder.withMethodBody("<clinit>", MethodTypeDesc.ofDescriptor("()V"), AccessFlag.STATIC.mask(), code -> {
+            emitClinitCopies(code, plans, ctx);
+            code.return_(TypeKind.VOID);
+        });
+    }
+
+    /** Merges hook {@code <clinit>} bodies at the start of the game class initializer. */
+    private CodeTransform clinitMerge(List<HookPlan> plans, RewriteContext ctx) {
+        return new CodeTransform() {
+            private boolean started;
+
+            @Override
+            public void accept(CodeBuilder builder, CodeElement element) {
+                if (!started) {
+                    started = true;
+                    emitClinitCopies(builder, plans, ctx);
+                }
+                builder.with(element);
+            }
+
+            @Override
+            public void atEnd(CodeBuilder builder) {}
+        };
+    }
+
+    /**
+     * Emits guarded copies of the hook {@code <clinit>} bodies (final return dropped). A
+     * failure inside a hook initializer is logged via {@code hookFailed} and swallowed, so
+     * game class initialization can never break because of mod static state.
+     */
+    private void emitClinitCopies(CodeBuilder code, List<HookPlan> plans, RewriteContext ctx) {
+        var sawAny = false;
+        for (var plan : plans) {
+            if (plan.clinit != null) {
+                sawAny = true;
+                break;
+            }
+        }
+        if (!sawAny) {
+            return;
+        }
+        var start = code.newLabel();
+        var end = code.newLabel();
+        var handler = code.newLabel();
+        var after = code.newLabel();
+        code.labelBinding(start);
+        for (var plan : plans) {
+            if (plan.clinit == null) {
+                continue;
+            }
+            var clinitCode = plan.clinit.findAttribute(Attributes.code()).orElseThrow();
+            var rewriter = new Rewriter(plan, ctx, null, null, null);
+            for (var element : clinitCode.elementStream().toList()) {
+                if (element instanceof ReturnInstruction) {
+                    continue;
+                }
+                rewriter.accept(code, element);
+            }
+        }
+        code.labelBinding(end);
+        code.goto_(after);
+        code.labelBinding(handler);
+        code.invokestatic(AGENT, "hookFailed", REPORT_FAILURE);
+        code.labelBinding(after);
+        code.exceptionCatchAll(start, end, handler);
     }
 
     private static void copyWith(
@@ -426,7 +542,10 @@ final class HookTransplant {
         private final MethodModel method;
         private final ClassModel hookModel;
         private final List<MethodModel> helpers;
+        private final List<MethodModel> staticHelpers;
         private final Map<FieldKey, String> ownFields;
+        private final Map<FieldKey, String> ownStaticFields;
+        private final MethodModel clinit;
         private final String directSuperclass;
         private final List<String> chain;
         private final int index;
@@ -439,7 +558,10 @@ final class HookTransplant {
                 MethodModel method,
                 ClassModel hookModel,
                 List<MethodModel> helpers,
+                List<MethodModel> staticHelpers,
                 Map<FieldKey, String> ownFields,
+                Map<FieldKey, String> ownStaticFields,
+                MethodModel clinit,
                 String directSuperclass,
                 List<String> chain,
                 int index) {
@@ -447,7 +569,10 @@ final class HookTransplant {
             this.method = method;
             this.hookModel = hookModel;
             this.helpers = helpers;
+            this.staticHelpers = staticHelpers;
             this.ownFields = ownFields;
+            this.ownStaticFields = ownStaticFields;
+            this.clinit = clinit;
             this.directSuperclass = directSuperclass;
             this.chain = chain;
             this.index = index;
@@ -457,8 +582,33 @@ final class HookTransplant {
             return helper.methodName().stringValue() + "$pzcore$helper" + index;
         }
 
+        private String staticHelperName(MethodModel helper) {
+            return helper.methodName().stringValue() + "$pzcore$shelper" + index;
+        }
+
+        private String staticHelperName(String name, String descriptor) {
+            for (var helper : staticHelpers) {
+                if (helper.methodName().stringValue().equals(name)
+                        && helper.methodType().stringValue().equals(descriptor)) {
+                    return staticHelperName(helper);
+                }
+            }
+            return name + "$pzcore$shelper" + index;
+        }
+
         private boolean declaresOwnMethod(String name, String descriptor) {
             return declaresMethod(hookModel, name, descriptor);
+        }
+
+        private boolean declaresOwnStaticMethod(String name, String descriptor) {
+            for (var method : hookModel.methods()) {
+                if (method.flags().has(AccessFlag.STATIC)
+                        && method.methodName().stringValue().equals(name)
+                        && method.methodType().stringValue().equals(descriptor)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static HookPlan plan(
@@ -504,18 +654,28 @@ final class HookTransplant {
                 bound.add(g.name + g.params);
             }
             var helpers = new ArrayList<MethodModel>();
+            var staticHelpers = new ArrayList<MethodModel>();
             var ownFields = new LinkedHashMap<FieldKey, String>();
+            var ownStaticFields = new LinkedHashMap<FieldKey, String>();
             for (var field : classModel.fields()) {
-                if (!field.flags().has(AccessFlag.STATIC)) {
-                    var key = new FieldKey(
-                            field.fieldName().stringValue(), field.fieldType().stringValue());
+                var key = new FieldKey(
+                        field.fieldName().stringValue(), field.fieldType().stringValue());
+                if (field.flags().has(AccessFlag.STATIC)) {
+                    ownStaticFields.put(key, key.name() + "$pzcore$sfield" + index);
+                } else {
                     ownFields.put(key, key.name() + "$pzcore$field" + index);
                 }
             }
+            MethodModel clinit = null;
             for (var candidate : classModel.methods()) {
                 var name = candidate.methodName().stringValue();
+                if (name.equals("<clinit>")) {
+                    if (candidate.findAttribute(Attributes.code()).isPresent()) {
+                        clinit = candidate;
+                    }
+                    continue;
+                }
                 if (name.startsWith("<")
-                        || candidate.flags().has(AccessFlag.STATIC)
                         || candidate.flags().has(AccessFlag.SYNTHETIC)
                         || candidate.flags().has(AccessFlag.BRIDGE)) {
                     continue;
@@ -524,9 +684,29 @@ final class HookTransplant {
                 if (bound.contains(key)) {
                     continue;
                 }
-                helpers.add(candidate);
+                if (candidate.flags().has(AccessFlag.STATIC)) {
+                    staticHelpers.add(candidate);
+                } else {
+                    helpers.add(candidate);
+                }
             }
-            var plan = new HookPlan(hook, method, classModel, helpers, ownFields, directSuperclass, chain, index);
+            if (clinit != null && countReturns(clinit) != 1) {
+                owner.logger.log("override hook skipped: " + hookClass + "#" + hook.hookMethod()
+                        + " - static initializer has multiple exits and cannot be transplanted");
+                return null;
+            }
+            var plan = new HookPlan(
+                    hook,
+                    method,
+                    classModel,
+                    helpers,
+                    staticHelpers,
+                    ownFields,
+                    ownStaticFields,
+                    clinit,
+                    directSuperclass,
+                    chain,
+                    index);
             for (var helper : helpers) {
                 if (helper.findAttribute(Attributes.code()).isEmpty()) {
                     owner.logger.log("helper method is abstract: " + hookClass + "#"
@@ -534,9 +714,20 @@ final class HookTransplant {
                     return null;
                 }
             }
+            for (var helper : staticHelpers) {
+                if (helper.findAttribute(Attributes.code()).isEmpty()) {
+                    owner.logger.log("static helper method is abstract: " + hookClass + "#"
+                            + helper.methodName().stringValue());
+                    return null;
+                }
+            }
             var toScan = new ArrayList<MethodModel>();
             toScan.add(method);
             toScan.addAll(helpers);
+            toScan.addAll(staticHelpers);
+            if (clinit != null) {
+                toScan.add(clinit);
+            }
             for (var scanned : toScan) {
                 var problem = owner.scanProblem(hookClass, chain, targetIndex, scanned, bound, classModel);
                 if (problem != null) {
@@ -589,6 +780,18 @@ final class HookTransplant {
                         return "field " + field.name().stringValue() + " cannot be resolved in the hook hierarchy";
                     }
                 }
+            } else if (element instanceof FieldInstruction field
+                    && (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC)
+                    && field.owner().asInternalName().equals(hookClass)
+                    && !declaresStaticField(hookModel, field)) {
+                var declaring = declaringFieldIndex(chain, 0, field);
+                if (declaring >= 0 && declaring < targetIndex) {
+                    return "static field " + field.name().stringValue() + " is declared between the target"
+                            + " class and the hook class and cannot be transplanted";
+                }
+                if (declaring < 0) {
+                    return "static field " + field.name().stringValue() + " cannot be resolved in the hook hierarchy";
+                }
             }
         }
         return null;
@@ -617,6 +820,21 @@ final class HookTransplant {
             }
             if (declaring < 0) {
                 return "method " + name + " cannot be resolved in the hook hierarchy";
+            }
+            return null;
+        }
+        if (invoke.opcode() == Opcode.INVOKESTATIC && owner.equals(hookClass)) {
+            if (boundTargets.contains(name + MethodSignature.paramsOf(descriptor))
+                    || declaresStaticMethod(hookModel, name, descriptor)) {
+                return null;
+            }
+            var declaring = declaringMethodIndex(chain, 0, name, descriptor);
+            if (declaring >= 0 && declaring < targetIndex) {
+                return "static method " + name + " is declared between the target class and the hook class"
+                        + " and cannot be transplanted";
+            }
+            if (declaring < 0) {
+                return "static method " + name + " cannot be resolved in the hook hierarchy";
             }
             return null;
         }
@@ -682,6 +900,39 @@ final class HookTransplant {
             }
         }
         return false;
+    }
+
+    private static boolean declaresStaticField(ClassModel model, FieldInstruction field) {
+        for (var candidate : model.fields()) {
+            if (candidate.flags().has(AccessFlag.STATIC)
+                    && candidate.fieldName().stringValue().equals(field.name().stringValue())
+                    && candidate.fieldType().stringValue().equals(field.type().stringValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean declaresStaticMethod(ClassModel model, String name, String descriptor) {
+        for (var method : model.methods()) {
+            if (method.flags().has(AccessFlag.STATIC)
+                    && method.methodName().stringValue().equals(name)
+                    && method.methodType().stringValue().equals(descriptor)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int countReturns(MethodModel method) {
+        var code = method.findAttribute(Attributes.code()).orElseThrow();
+        var count = 0;
+        for (var element : code.elementStream().toList()) {
+            if (element instanceof ReturnInstruction) {
+                count++;
+            }
+        }
+        return count;
     }
 
     // ------------------------------------------------------------------ element rewriting
@@ -764,22 +1015,30 @@ final class HookTransplant {
                 return true;
             }
             if (opcode == Opcode.INVOKESTATIC) {
+                var g = ctx.byNameParams().get(name + MethodSignature.paramsOf(descriptor));
                 var fromHookFamily =
                         owner.equals(hookClass) || owner.equals(ctx.className()) || owner.equals(plan.directSuperclass);
-                if (!fromHookFamily) {
-                    return false;
+                if (g != null && g.targetStatic && fromHookFamily) {
+                    if (g == group) {
+                        cb.invokestatic(ctx.classDesc(), nextName, nextType);
+                    } else {
+                        cb.invokestatic(
+                                ctx.classDesc(), originalName(g.name), MethodTypeDesc.ofDescriptor(g.targetDescriptor));
+                    }
+                    return true;
                 }
-                var g = ctx.byNameParams().get(name + MethodSignature.paramsOf(descriptor));
-                if (g == null || !g.targetStatic) {
-                    return false;
+                if (owner.equals(hookClass)) {
+                    // Own statics are transplanted synthetics; inherited statics resolve
+                    // upward from the target class. Neither may stay pointed at the hook
+                    // class, which is unloadable in hot-reload mode.
+                    if (plan.declaresOwnStaticMethod(name, descriptor)) {
+                        cb.invokestatic(ctx.classDesc(), plan.staticHelperName(name, descriptor), type);
+                    } else {
+                        cb.invokestatic(ctx.classDesc(), name, type);
+                    }
+                    return true;
                 }
-                if (g == group) {
-                    cb.invokestatic(ctx.classDesc(), nextName, nextType);
-                } else {
-                    cb.invokestatic(
-                            ctx.classDesc(), originalName(g.name), MethodTypeDesc.ofDescriptor(g.targetDescriptor));
-                }
-                return true;
+                return false;
             }
             return false;
         }
@@ -789,13 +1048,14 @@ final class HookTransplant {
             var name = field.name().stringValue();
             var descriptor = field.type().stringValue();
             if (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC) {
-                // Statics declared in the hook class itself stay there; inherited statics are
-                // rewritten to the target class like instance fields.
-                if (owner.equals(plan.hook.hookClass()) && !declaresStaticField(name, descriptor)) {
-                    emitField(cb, field, name);
-                    return true;
+                if (!owner.equals(plan.hook.hookClass())) {
+                    return false;
                 }
-                return false;
+                // Own statics live in transplanted synthetic fields (the hook class is
+                // unloadable in hot-reload mode); inherited statics resolve from the target.
+                var synth = plan.ownStaticFields.get(new HookPlan.FieldKey(name, descriptor));
+                emitField(cb, field, synth != null ? synth : name);
+                return true;
             }
             if (field.opcode() != Opcode.GETFIELD && field.opcode() != Opcode.PUTFIELD) {
                 return false;
@@ -808,17 +1068,6 @@ final class HookTransplant {
             if (plan.chain.contains(owner)) {
                 emitField(cb, field, name);
                 return true;
-            }
-            return false;
-        }
-
-        private boolean declaresStaticField(String name, String descriptor) {
-            for (var candidate : plan.hookModel.fields()) {
-                if (candidate.fieldName().stringValue().equals(name)
-                        && candidate.fieldType().stringValue().equals(descriptor)
-                        && candidate.flags().has(AccessFlag.STATIC)) {
-                    return true;
-                }
             }
             return false;
         }

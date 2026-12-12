@@ -112,7 +112,10 @@ Rules and limits:
   rewrites it to the original method.
 - Your own instance helper methods and instance fields are transplanted too (fields become
   synthetic fields on the game instance), but field *initializers* are rejected: hook
-  constructors never run. Move initialization into the hook body.
+  constructors never run. Move initialization into the hook body. Own static fields and
+  static helpers are likewise transplanted into the game class (their initializers run
+  merged into the game class's `<clinit>`, guarded so a failing hook initializer cannot
+  break game class loading); static state is then per target class.
 - Lambdas and method references to the hook class, `instanceof`/casts of `this` to the hook
   class, and extra interfaces on the hook class are not supported yet and are reported as
   skips instead of failing at runtime.
